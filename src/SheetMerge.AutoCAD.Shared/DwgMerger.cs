@@ -1259,7 +1259,7 @@ namespace SheetMerge.AutoCAD.Shared
                                 try
                                 {
                                     BlockTableRecord btr = tr.GetObject(id, OpenMode.ForRead) as BlockTableRecord;
-                                    if (btr != null && btr.IsXref) xrefIds.Add(id);
+                                    if (btr != null && IsXrefBlock(btr)) xrefIds.Add(id);
                                 }
                                 catch { }
                             }
@@ -1435,7 +1435,7 @@ namespace SheetMerge.AutoCAD.Shared
                         foreach (ObjectId id in blocks)
                         {
                             BlockTableRecord btr = tr.GetObject(id, OpenMode.ForRead) as BlockTableRecord;
-                            if (btr != null && btr.IsXref && !string.IsNullOrEmpty(btr.Name)) inventory.XrefBlocks.Add(btr.Name);
+                            if (btr != null && IsXrefBlock(btr) && !string.IsNullOrEmpty(btr.Name)) inventory.XrefBlocks.Add(btr.Name);
                         }
                     }
                 }
@@ -1469,8 +1469,12 @@ namespace SheetMerge.AutoCAD.Shared
                             {
                                 try
                                 {
-                                    RasterImageDef def = tr.GetObject(raster.RasterImageDefId, OpenMode.ForRead) as RasterImageDef;
-                                    if (def != null) AddDistinct(inventory.ImagePaths, def.SourceFileName);
+                                    ObjectId defId = RasterImageDefIdOf(raster);
+                                    if (!defId.IsNull)
+                                    {
+                                        RasterImageDef def = tr.GetObject(defId, OpenMode.ForRead) as RasterImageDef;
+                                        if (def != null) AddDistinct(inventory.ImagePaths, def.SourceFileName);
+                                    }
                                 }
                                 catch { }
                             }
@@ -1485,6 +1489,28 @@ namespace SheetMerge.AutoCAD.Shared
                 tr.Commit();
             }
             return inventory;
+        }
+
+        private static ObjectId RasterImageDefIdOf(RasterImage raster)
+        {
+            try
+            {
+                PropertyInfo prop = raster.GetType().GetProperty("RasterImageDefId", BindingFlags.Public | BindingFlags.Instance);
+                if (prop != null)
+                {
+                    object value = prop.GetValue(raster, null);
+                    if (value is ObjectId && !((ObjectId)value).IsNull) return (ObjectId)value;
+                }
+                // Newer API: the image definition may be reachable via ImageDef.
+                prop = raster.GetType().GetProperty("ImageDef", BindingFlags.Public | BindingFlags.Instance);
+                if (prop != null)
+                {
+                    object value = prop.GetValue(raster, null);
+                    if (value is ObjectId && !((ObjectId)value).IsNull) return (ObjectId)value;
+                }
+            }
+            catch { }
+            return ObjectId.Null;
         }
 
         private static void AddDistinct(List<string> list, string value)
@@ -1533,6 +1559,34 @@ namespace SheetMerge.AutoCAD.Shared
         private static Transaction StartTx(Database db)
         {
             return db.TransactionManager.StartTransaction();
+        }
+
+        private static PropertyInfo _isXrefProperty;
+        private static bool _isXrefLookupDone;
+
+        private static bool IsXrefBlock(BlockTableRecord btr)
+        {
+            try
+            {
+                if (!_isXrefLookupDone)
+                {
+                    _isXrefLookupDone = true;
+                    string[] candidates = new string[] { "IsXref", "IsExternalReference", "IsAnonymouslyReferenced", "IsDependent" };
+                    for (int i = 0; i < candidates.Length; i++)
+                    {
+                        PropertyInfo prop = typeof(BlockTableRecord).GetProperty(candidates[i], BindingFlags.Public | BindingFlags.Instance);
+                        if (prop != null && prop.PropertyType == typeof(bool))
+                        {
+                            _isXrefProperty = prop;
+                            break;
+                        }
+                    }
+                }
+                if (_isXrefProperty == null) return false;
+                object value = _isXrefProperty.GetValue(btr, null);
+                return value is bool && (bool)value;
+            }
+            catch { return false; }
         }
 
         private static Database OpenReadOnly(string path)
