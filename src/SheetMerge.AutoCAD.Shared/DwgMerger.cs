@@ -1540,9 +1540,19 @@ namespace SheetMerge.AutoCAD.Shared
             }
             try
             {
-                Extents3d bounds = entity.Bounds;
-                inventory.ModelExtents.Add(bounds.MinPoint.X, bounds.MinPoint.Y, bounds.MinPoint.Z);
-                inventory.ModelExtents.Add(bounds.MaxPoint.X, bounds.MaxPoint.Y, bounds.MaxPoint.Z);
+                // Bounds is Extents3d in older APIs and Extents3d? in 2025+;
+                // assigning to a nullable compiles against both.
+                Extents3d? bounds = entity.Bounds;
+                if (bounds.HasValue)
+                {
+                    Extents3d b = bounds.Value;
+                    inventory.ModelExtents.Add(b.MinPoint.X, b.MinPoint.Y, b.MinPoint.Z);
+                    inventory.ModelExtents.Add(b.MaxPoint.X, b.MaxPoint.Y, b.MaxPoint.Z);
+                }
+                else if (string.IsNullOrEmpty(inventory.ExtentsError))
+                {
+                    inventory.ExtentsError = "Entity bounds unavailable";
+                }
             }
             catch (Exception ex)
             {
