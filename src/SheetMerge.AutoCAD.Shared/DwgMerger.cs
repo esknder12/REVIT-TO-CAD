@@ -1493,7 +1493,7 @@ namespace SheetMerge.AutoCAD.Shared
                 for (int i = 0; i < layouts.Count; i++) inventory.LayoutNames.Add(layouts[i].Name);
 
                 // Model extents + raster image inventory.
-                Database previousWorkingDatabase = null;
+                Database innerPreviousWorkingDatabase = null;
                 try
                 {
                     // Entities in a side database often refuse GeometricExtents
@@ -1502,10 +1502,10 @@ namespace SheetMerge.AutoCAD.Shared
                     // every tile measures as empty.
                     try
                     {
-                        previousWorkingDatabase = HostApplicationServices.WorkingDatabase;
+                        innerPreviousWorkingDatabase = HostApplicationServices.WorkingDatabase;
                         HostApplicationServices.WorkingDatabase = db;
                     }
-                    catch { previousWorkingDatabase = null; }
+                    catch { innerPreviousWorkingDatabase = null; }
 
                     ObjectId modelId = ModelSpaceId(tr, db);
                     BlockTableRecord model = tr.GetObject(modelId, OpenMode.ForRead) as BlockTableRecord;
@@ -1551,7 +1551,7 @@ namespace SheetMerge.AutoCAD.Shared
                 }
                 finally
                 {
-                    try { if (previousWorkingDatabase != null) HostApplicationServices.WorkingDatabase = previousWorkingDatabase; } catch { }
+                    try { if (innerPreviousWorkingDatabase != null) HostApplicationServices.WorkingDatabase = innerPreviousWorkingDatabase; } catch { }
                 }
 
                 // Fallbacks when model-space entities could not be measured:
