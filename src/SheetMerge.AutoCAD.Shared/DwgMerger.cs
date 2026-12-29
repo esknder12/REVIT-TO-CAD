@@ -555,7 +555,7 @@ namespace SheetMerge.AutoCAD.Shared
                 for (int i = 0; i < srcIds.Count; i++)
                 {
                     ObjectId newId;
-                    try { newId = mapping[srcIds[i]].ValueId; } catch { continue; }
+                    try { newId = PairTargetId(mapping[srcIds[i]]); } catch { continue; }
                     if (newId.IsNull) continue;
                     try
                     {
@@ -863,7 +863,7 @@ namespace SheetMerge.AutoCAD.Shared
                 foreach (DictionaryEntry entry in mapping)
                 {
                     IdPair pair = (IdPair)entry.Value;
-                    ObjectId newId = pair.ValueId;
+                    ObjectId newId = PairTargetId(pair);
                     if (newId.IsNull) continue;
                     try
                     {
@@ -896,18 +896,66 @@ namespace SheetMerge.AutoCAD.Shared
             }
         }
 
+        private static PropertyInfo _pairValueProperty;
+        private static bool _pairValueLookupDone;
+
+        private static ObjectId PairTargetId(IdPair pair)
+        {
+            try
+            {
+                if (!_pairValueLookupDone)
+                {
+                    _pairValueLookupDone = true;
+                    string[] candidates = new string[] { "Value", "ValueId", "TargetId", "NewId" };
+                    for (int i = 0; i < candidates.Length; i++)
+                    {
+                        PropertyInfo prop = typeof(IdPair).GetProperty(candidates[i], BindingFlags.Public | BindingFlags.Instance);
+                        if (prop != null && prop.PropertyType == typeof(ObjectId))
+                        {
+                            _pairValueProperty = prop;
+                            break;
+                        }
+                    }
+                }
+                if (_pairValueProperty == null) return ObjectId.Null;
+                object value = _pairValueProperty.GetValue(pair, null);
+                return value is ObjectId ? (ObjectId)value : ObjectId.Null;
+            }
+            catch { return ObjectId.Null; }
+        }
+
         private static void AdjustViewport(Viewport viewport, double factor, Vector3d delta, bool includeModel)
         {
             // A layout viewport shows model space; when its sheet tile moved (and possibly
             // scaled), the view must follow so the layout still shows its own drawing.
-            if (includeModel)
+            // ViewCenter/ViewWidth differ between AutoCAD versions, hence reflection.
+            if (!includeModel) return;
+
+            object center = GetPropertyValue(viewport, "ViewCenter");
+            if (center is Point2d)
             {
-                TrySet(delegate { viewport.ViewCenter = viewport.ViewCenter + delta; });
-                if (factor != 1.0 && factor > 0)
-                {
-                    TrySet(delegate { viewport.ViewHeight = viewport.ViewHeight * factor; });
-                    TrySet(delegate { viewport.ViewWidth = viewport.ViewWidth * factor; });
-                }
+                Point2d c = (Point2d)center;
+                SetPropertyValue(viewport, "ViewCenter", new Point2d(c.X + delta.X, c.Y + delta.Y));
+            }
+            else if (center is Point3d)
+            {
+                Point3d c = (Point3d)center;
+                SetPropertyValue(viewport, "ViewCenter", new Point3d(c.X + delta.X, c.Y + delta.Y, c.Z + delta.Z));
+            }
+
+            if (factor != 1.0 && factor > 0)
+            {
+                ScaleDoubleProperty(viewport, "ViewHeight", factor);
+                ScaleDoubleProperty(viewport, "ViewWidth", factor);
+            }
+        }
+
+        private static void ScaleDoubleProperty(object target, string propertyName, double factor)
+        {
+            object value = GetPropertyValue(target, propertyName);
+            if (value is double)
+            {
+                SetPropertyValue(target, propertyName, (double)value * factor);
             }
         }
 
@@ -972,12 +1020,20 @@ namespace SheetMerge.AutoCAD.Shared
         private List<string> SafeLayoutNames()
         {
             List<string> names = new List<string>();
+            names.Add("Model");
             try
             {
-                string[] list = LayoutManager.Current.GetLayoutList();
-                if (list != null) names.AddRange(list);
+                using (Transaction tr = StartTx(_target))
+                {
+                    List<LayoutInfo> layouts = GetLayouts(_target, tr);
+                    for (int i = 0; i < layouts.Count; i++) names.Add(layouts[i].Name);
+                    tr.Commit();
+                }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Log.Warn("DwgMerger: layout enumeration failed (non-fatal): " + ex.Message);
+            }
             return names;
         }
 
@@ -1154,7 +1210,7 @@ namespace SheetMerge.AutoCAD.Shared
             {
                 try
                 {
-                    _target.BindXrefs(true, string.Empty);
+                    BindExternalReferences();
                     _result.Warnings.Add("External references found in exported sheets were bound into the merged file.");
                 }
                 catch (Exception ex)
@@ -1166,7 +1222,7 @@ namespace SheetMerge.AutoCAD.Shared
 
             try
             {
-                _target.Audit();
+                AuditDatabase();
                 _result.AuditPassed = true;
                 _result.AuditErrorCount = 0;
             }
@@ -1179,17 +1235,108 @@ namespace SheetMerge.AutoCAD.Shared
             }
         }
 
+        private void BindExternalReferences()
+        {
+            // BindXrefs signatures differ between AutoCAD versions:
+            //   older: BindXrefs(bool bindExternalRefs, string prefix)
+            //   newer: BindXrefs(ObjectIdCollection externalRefs, bool bindImages)
+            // Invoke whichever exists on the host AutoCAD version.
+            MethodInfo[] methods = _target.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance);
+            for (int i = 0; i < methods.Length; i++)
+            {
+                if (!string.Equals(methods[i].Name, "BindXrefs", StringComparison.Ordinal)) continue;
+                ParameterInfo[] parameters = methods[i].GetParameters();
+                if (parameters.Length == 2 && parameters[0].ParameterType == typeof(ObjectIdCollection))
+                {
+                    ObjectIdCollection xrefIds = new ObjectIdCollection();
+                    using (Transaction tr = StartTx(_target))
+                    {
+                        BlockTable blocks = tr.GetObject(_target.BlockTableId, OpenMode.ForRead) as BlockTable;
+                        if (blocks != null)
+                        {
+                            foreach (ObjectId id in blocks)
+                            {
+                                try
+                                {
+                                    BlockTableRecord btr = tr.GetObject(id, OpenMode.ForRead) as BlockTableRecord;
+                                    if (btr != null && btr.IsXref) xrefIds.Add(id);
+                                }
+                                catch { }
+                            }
+                        }
+                        tr.Commit();
+                    }
+                    methods[i].Invoke(_target, new object[] { xrefIds, true });
+                    return;
+                }
+                if (parameters.Length == 2 && parameters[0].ParameterType == typeof(bool))
+                {
+                    methods[i].Invoke(_target, new object[] { true, string.Empty });
+                    return;
+                }
+            }
+            throw new InvalidOperationException("No BindXrefs method was found on this AutoCAD version.");
+        }
+
+        private void AuditDatabase()
+        {
+            // Audit is an extension method whose signature changed across versions
+            // (DatabaseExtension.Audit(db, bool, bool) in 2025). Invoke reflectively:
+            // throwOnError behaviour is requested with the first bool = true where the
+            // overload has two bools; older parameterless Audit() is used if present.
+            Assembly acadAssembly = typeof(Database).Assembly;
+            Type extensionType = acadAssembly.GetType("Autodesk.AutoCAD.DatabaseServices.DatabaseExtension");
+            if (extensionType != null)
+            {
+                MethodInfo[] methods = extensionType.GetMethods(BindingFlags.Public | BindingFlags.Static);
+                for (int i = 0; i < methods.Length; i++)
+                {
+                    if (!string.Equals(methods[i].Name, "Audit", StringComparison.Ordinal)) continue;
+                    ParameterInfo[] parameters = methods[i].GetParameters();
+                    if (parameters.Length == 0 || parameters[0].ParameterType != typeof(Database)) continue;
+                    object[] args = new object[parameters.Length];
+                    args[0] = _target;
+                    for (int a = 1; a < parameters.Length; a++)
+                    {
+                        args[a] = parameters[a].ParameterType == typeof(bool) ? (object)true : null;
+                    }
+                    try
+                    {
+                        methods[i].Invoke(null, args);
+                        return;
+                    }
+                    catch (TargetInvocationException tie)
+                    {
+                        if (tie.InnerException != null) throw tie.InnerException;
+                        throw;
+                    }
+                }
+            }
+            throw new InvalidOperationException("No Audit method was found on this AutoCAD version.");
+        }
+
+        private static DwgVersion ParseDwgVersion(string requested)
+        {
+            string[] candidates = new string[]
+            {
+                requested, "Ac2018", "Ac2021", "Ac2013", "Ac2010", "Ac2007", "Current", "Unknown"
+            };
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                if (string.IsNullOrEmpty(candidates[i])) continue;
+                try
+                {
+                    return (DwgVersion)Enum.Parse(typeof(DwgVersion), candidates[i], true);
+                }
+                catch { }
+            }
+            Array values = Enum.GetValues(typeof(DwgVersion));
+            return values.Length > 0 ? (DwgVersion)values.GetValue(values.Length - 1) : default(DwgVersion);
+        }
+
         private void SaveOutput()
         {
-            DwgVersion version = DwgVersion.Ac2018;
-            try
-            {
-                version = (DwgVersion)Enum.Parse(typeof(DwgVersion), _manifest.OutputDwgVersion ?? "Ac2018", true);
-            }
-            catch
-            {
-                version = DwgVersion.Ac2018;
-            }
+            DwgVersion version = ParseDwgVersion(_manifest.OutputDwgVersion);
 
             string outputFolder = Path.GetDirectoryName(_manifest.OutputPath);
             if (!string.IsNullOrEmpty(outputFolder)) Directory.CreateDirectory(outputFolder);
