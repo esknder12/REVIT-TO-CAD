@@ -306,7 +306,7 @@ namespace SheetMerge.AutoCAD.Shared
 
             try
             {
-                try { if (_doc != null) _doc.Activate(); } catch { }
+                ActivateHostDocument();
                 ObjectId layoutId = LayoutManager.Current.GetLayoutId(hostLayoutName);
                 using (Transaction tr = StartTx(_target))
                 {
@@ -825,11 +825,45 @@ namespace SheetMerge.AutoCAD.Shared
             return result;
         }
 
+        /// <summary>
+        /// Best-effort: make the host document the active one again (opening and
+        /// discarding sheet documents during measurement can leave the active
+        /// document pointing elsewhere, which breaks LayoutManager operations).
+        /// Document.Activate is not in every API surface, hence reflection.
+        /// </summary>
+        private void ActivateHostDocument()
+        {
+            try
+            {
+                if (_doc == null) return;
+                try
+                {
+                    DocumentCollection docs = Application.DocumentManager;
+                    if (docs != null && docs.MdiActiveDocument == _doc) return;
+                }
+                catch { }
+                MethodInfo activate = _doc.GetType().GetMethod("Activate", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
+                if (activate != null) { activate.Invoke(_doc, null); return; }
+                try
+                {
+                    DocumentCollection docs2 = Application.DocumentManager;
+                    MethodInfo activateDoc = docs2.GetType().GetMethod("ActivateDocument", BindingFlags.Public | BindingFlags.Instance);
+                    if (activateDoc != null)
+                    {
+                        ParameterInfo[] ps = activateDoc.GetParameters();
+                        if (ps.Length == 1 && ps[0].ParameterType == _doc.GetType()) activateDoc.Invoke(docs2, new object[] { _doc });
+                    }
+                }
+                catch { }
+            }
+            catch { }
+        }
+
         private ObjectId CreateLayout(string name)
         {
             try
             {
-                try { if (_doc != null) _doc.Activate(); } catch { }
+                ActivateHostDocument();
                 object manager = LayoutManager.Current;
                 string[] candidateMethods = new string[] { "CreateLayout", "AddLayout" };
                 for (int i = 0; i < candidateMethods.Length; i++)
@@ -2047,7 +2081,7 @@ namespace SheetMerge.AutoCAD.Shared
             finally
             {
                 try { if (doc != null) doc.CloseAndDiscard(); } catch { }
-                try { if (_doc != null) _doc.Activate(); } catch { }
+                ActivateHostDocument();
             }
             return result;
         }
