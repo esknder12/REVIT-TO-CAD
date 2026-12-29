@@ -174,7 +174,7 @@ namespace SheetMerge.AutoCAD.Shared
                 }
                 if (!inventory.ModelExtents.Has)
                 {
-                    outcome.Error = "Exported DWG has no model space content to merge (" + (inventory.ModelExtents.EntityCount == 1 ? "1 model entity found" : inventory.ModelExtents.EntityCount + " model entities found")"
+                    outcome.Error = "Exported DWG has no model space content to merge (" + (inventory.ModelExtents.EntityCount == 1 ? "1 model entity found" : inventory.ModelExtents.EntityCount + " model entities found")
                         + (string.IsNullOrEmpty(inventory.ExtentsError) ? string.Empty : "; extents could not be read: " + inventory.ExtentsError) + ").";
                     continue;
                 }
