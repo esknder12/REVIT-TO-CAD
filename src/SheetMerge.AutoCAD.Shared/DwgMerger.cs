@@ -174,7 +174,7 @@ namespace SheetMerge.AutoCAD.Shared
                 }
                 if (!inventory.ModelExtents.Has)
                 {
-                    outcome.Error = "Exported DWG has no model space content to merge (" + inventory.ModelExtents.EntityCount + " model entities found"
+                    outcome.Error = "Exported DWG has no model space content to merge (" + (inventory.ModelExtents.EntityCount == 1 ? "1 model entity found" : inventory.ModelExtents.EntityCount + " model entities found")"
                         + (string.IsNullOrEmpty(inventory.ExtentsError) ? string.Empty : "; extents could not be read: " + inventory.ExtentsError) + ").";
                     continue;
                 }
@@ -1471,7 +1471,12 @@ namespace SheetMerge.AutoCAD.Shared
                             try { entity = tr.GetObject(id, OpenMode.ForRead) as Entity; } catch { }
                             if (entity == null) continue;
                             inventory.ModelExtents.EntityCount++;
-                            ReadEntityExtents(entity, inventory);
+                            ExtentInfo measured = MeasureEntity(tr, entity, 0, inventory);
+                            if (measured.Has)
+                            {
+                                inventory.ModelExtents.Add(measured.MinX, measured.MinY, measured.MinZ);
+                                inventory.ModelExtents.Add(measured.MaxX, measured.MaxY, measured.MaxZ);
+                            }
                             RasterImage raster = entity as RasterImage;
                             if (raster != null)
                             {
@@ -1525,19 +1530,33 @@ namespace SheetMerge.AutoCAD.Shared
             return ObjectId.Null;
         }
 
-        private static void ReadEntityExtents(Entity entity, SheetInventory inventory)
+        private static void RecordExtentsError(SheetInventory inventory, Exception ex)
         {
+            if (string.IsNullOrEmpty(inventory.ExtentsError)) inventory.ExtentsError = ex.Message;
+        }
+
+        private static void AddTo(ExtentInfo target, Extents3d ext)
+        {
+            target.Add(ext.MinPoint.X, ext.MinPoint.Y, ext.MinPoint.Z);
+            target.Add(ext.MaxPoint.X, ext.MaxPoint.Y, ext.MaxPoint.Z);
+        }
+
+        /// <summary>
+        /// Measures an entity's extents. Block references in a side database commonly
+        /// throw eNullExtents (Revit sheet exports put each view/titleblock in model
+        /// space as a block reference), so fall back to measuring the block definition's
+        /// entities and transforming them by the block reference's matrix.
+        /// </summary>
+        private static ExtentInfo MeasureEntity(Transaction tr, Entity entity, int depth, SheetInventory inventory)
+        {
+            ExtentInfo result = new ExtentInfo();
             try
             {
-                Extents3d ext = entity.GeometricExtents;
-                inventory.ModelExtents.Add(ext.MinPoint.X, ext.MinPoint.Y, ext.MinPoint.Z);
-                inventory.ModelExtents.Add(ext.MaxPoint.X, ext.MaxPoint.Y, ext.MaxPoint.Z);
-                return;
+                AddTo(result, entity.GeometricExtents);
+                return result;
             }
-            catch (Exception ex)
-            {
-                if (string.IsNullOrEmpty(inventory.ExtentsError)) inventory.ExtentsError = ex.Message;
-            }
+            catch (Exception ex) { RecordExtentsError(inventory, ex); }
+
             try
             {
                 // Bounds is Extents3d in older APIs and Extents3d? in 2025+;
@@ -1545,18 +1564,49 @@ namespace SheetMerge.AutoCAD.Shared
                 Extents3d? bounds = entity.Bounds;
                 if (bounds.HasValue)
                 {
-                    Extents3d b = bounds.Value;
-                    inventory.ModelExtents.Add(b.MinPoint.X, b.MinPoint.Y, b.MinPoint.Z);
-                    inventory.ModelExtents.Add(b.MaxPoint.X, b.MaxPoint.Y, b.MaxPoint.Z);
-                }
-                else if (string.IsNullOrEmpty(inventory.ExtentsError))
-                {
-                    inventory.ExtentsError = "Entity bounds unavailable";
+                    AddTo(result, bounds.Value);
+                    return result;
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) { RecordExtentsError(inventory, ex); }
+
+            if (depth >= 3 || tr == null) return result;
+            BlockReference blockRef = entity as BlockReference;
+            if (blockRef == null) return result;
+            try
             {
-                if (string.IsNullOrEmpty(inventory.ExtentsError)) inventory.ExtentsError = ex.Message;
+                BlockTableRecord blockDef = tr.GetObject(blockRef.BlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
+                if (blockDef == null) return result;
+                Matrix3d matrix = blockRef.BlockTransform;
+                foreach (ObjectId subId in blockDef)
+                {
+                    Entity sub = null;
+                    try { sub = tr.GetObject(subId, OpenMode.ForRead) as Entity; } catch { }
+                    if (sub == null) continue;
+                    ExtentInfo subInfo = MeasureEntity(tr, sub, depth + 1, inventory);
+                    if (!subInfo.Has) continue;
+                    AddTransformed(result, subInfo, matrix);
+                }
+            }
+            catch (Exception ex) { RecordExtentsError(inventory, ex); }
+            return result;
+        }
+
+        private static void AddTransformed(ExtentInfo target, ExtentInfo source, Matrix3d matrix)
+        {
+            double[] xs = new double[] { source.MinX, source.MaxX };
+            double[] ys = new double[] { source.MinY, source.MaxY };
+            double[] zs = new double[] { source.MinZ, source.MaxZ };
+            for (int i = 0; i < 2; i++)
+            {
+                for (int j = 0; j < 2; j++)
+                {
+                    for (int k = 0; k < 2; k++)
+                    {
+                        Point3d corner = new Point3d(xs[i], ys[j], zs[k]).TransformBy(matrix);
+                        target.Add(corner.X, corner.Y, corner.Z);
+                    }
+                }
             }
         }
 
