@@ -1523,28 +1523,10 @@ namespace SheetMerge.AutoCAD.Shared
             if (!string.IsNullOrEmpty(outputFolder)) Directory.CreateDirectory(outputFolder);
             try
             {
-                using (Transaction tr = StartTx(_target))
+                ExtentInfo finalExtents = new ExtentInfo();
+                if (TryHeaderExtents(_target, finalExtents))
                 {
-                    ExtentInfo finalExtents = new ExtentInfo();
-                    BlockTableRecord finalModel = tr.GetObject(ModelSpaceId(tr), OpenMode.ForRead) as BlockTableRecord;
-                    if (finalModel != null)
-                    {
-                        foreach (ObjectId fid in finalModel)
-                        {
-                            Entity fe = null;
-                            try { fe = tr.GetObject(fid, OpenMode.ForRead) as Entity; } catch { }
-                            if (fe == null) continue;
-                            try
-                            {
-                                Extents3d fe2 = fe.GeometricExtents;
-                                finalExtents.Add(fe2.MinPoint.X, fe2.MinPoint.Y, fe2.MinPoint.Z);
-                                finalExtents.Add(fe2.MaxPoint.X, fe2.MaxPoint.Y, fe2.MaxPoint.Z);
-                            }
-                            catch { }
-                        }
-                    }
-                    Log.Info("DwgMerger: final model extents: has=" + finalExtents.Has + (finalExtents.Has ? " min=(" + finalExtents.MinX + "," + finalExtents.MinY + ") size=" + finalExtents.Width + "x" + finalExtents.Height : string.Empty));
-                    tr.Commit();
+                    Log.Info("DwgMerger: final header extents size=" + finalExtents.Width + "x" + finalExtents.Height);
                 }
             }
             catch (Exception ex) { Log.Warn("DwgMerger: final extents check had trouble (non-fatal): " + ex.Message); }
@@ -1832,25 +1814,28 @@ namespace SheetMerge.AutoCAD.Shared
                 string tn = entity.GetType().Name;
                 if (!inventory.MeasuredTypeNames.Contains(tn) && inventory.MeasuredTypeNames.Count < 16) inventory.MeasuredTypeNames.Add(tn);
             }
-            try
+            if (!(entity is BlockReference))
             {
-                AddTo(result, entity.GeometricExtents);
-                return result;
-            }
-            catch (Exception ex) { RecordExtentsError(inventory, ex); }
-
-            try
-            {
-                // Bounds is Extents3d in older APIs and Extents3d? in 2025+;
-                // assigning to a nullable compiles against both.
-                Extents3d? bounds = entity.Bounds;
-                if (bounds.HasValue)
+                try
                 {
-                    AddTo(result, bounds.Value);
+                    AddTo(result, entity.GeometricExtents);
                     return result;
                 }
+                catch (Exception ex) { RecordExtentsError(inventory, ex); }
+
+                try
+                {
+                    // Bounds is Extents3d in older APIs and Extents3d? in 2025+;
+                    // assigning to a nullable compiles against both.
+                    Extents3d? bounds = entity.Bounds;
+                    if (bounds.HasValue)
+                    {
+                        AddTo(result, bounds.Value);
+                        return result;
+                    }
+                }
+                catch (Exception ex) { RecordExtentsError(inventory, ex); }
             }
-            catch (Exception ex) { RecordExtentsError(inventory, ex); }
 
             if (TryManualExtents(entity, result)) return result;
 
