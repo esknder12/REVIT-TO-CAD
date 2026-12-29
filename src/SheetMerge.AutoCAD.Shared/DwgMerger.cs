@@ -164,6 +164,23 @@ namespace SheetMerge.AutoCAD.Shared
                     continue;
                 }
 
+                if (!inventory.ModelExtents.Has && entry.IncludeModelSpace)
+                {
+                    try
+                    {
+                        using (Database src = OpenReadOnly(entry.SourceDwgPath))
+                        {
+                            ExtentInfo hostMeasured = MeasureViaHostClone(src, inventory.ContentBlockName, inventory);
+                            if (hostMeasured.Has)
+                            {
+                                inventory.ModelExtents = hostMeasured;
+                                inventory.ContentSource = inventory.ContentSource + "+hostclone";
+                            }
+                        }
+                    }
+                    catch (Exception ex) { Log.Warn("DwgMerger: host-clone measurement failed for sheet " + entry.SheetNumber + " (non-fatal): " + ex.Message); }
+                }
+
                 _inventories[entry.Index] = inventory;
                 Log.Info("DwgMerger: sheet " + entry.SheetNumber + " inventory: modelEntities=" + inventory.ModelExtents.EntityCount
                     + " types=[" + string.Join(", ", inventory.ModelEntityTypeNames.ToArray()) + "]"
@@ -182,7 +199,7 @@ namespace SheetMerge.AutoCAD.Shared
                 {
                     outcome.Warnings.Add("Viewports at other scales keep their relative size; only the main viewport (1:" + entry.MainViewportScale + ") is at 1:1 in the merged file.");
                 }
-                if (!inventory.ModelExtents.Has)
+                if (!inventory.ModelExtents.Has && entry.IncludeModelSpace)
                 {
                     outcome.Error = "Exported DWG has no model space content to merge (" + (inventory.ModelExtents.EntityCount == 1 ? "1 model entity found" : inventory.ModelExtents.EntityCount + " model entities found")
                         + (string.IsNullOrEmpty(inventory.ExtentsError) ? string.Empty : "; extents could not be read: " + inventory.ExtentsError) + ").";
@@ -1378,6 +1395,7 @@ namespace SheetMerge.AutoCAD.Shared
 
         private void SaveOutput()
         {
+            CleanupMeasureBlocks();
             DwgVersion version = ParseDwgVersion(_manifest.OutputDwgVersion);
 
             string outputFolder = Path.GetDirectoryName(_manifest.OutputPath);
@@ -1442,7 +1460,7 @@ namespace SheetMerge.AutoCAD.Shared
             try
             {
                 try { previousWorkingDatabase = HostApplicationServices.WorkingDatabase; HostApplicationServices.WorkingDatabase = db; switchedWorkingDatabase = true; }
-                catch { switchedWorkingDatabase = false; }
+                catch (Exception ex) { switchedWorkingDatabase = false; Log.Warn("DwgMerger: could not set working database for measurement (extents may be limited): " + ex.Message); }
             using (Transaction tr = StartTx(db))
             {
                 try
@@ -1707,20 +1725,168 @@ namespace SheetMerge.AutoCAD.Shared
 
         private static bool TryHeaderExtents(Database db, ExtentInfo target)
         {
-            try
+            string[][] candidates = new string[][]
             {
-                object minObj = GetPropertyValue(db, "Extmin");
-                object maxObj = GetPropertyValue(db, "Extmax");
-                if (!(minObj is Point3d) || !(maxObj is Point3d)) return false;
+                new string[] { "Extmin", "Extmax" },
+                new string[] { "ExtMin", "ExtMax" }
+            };
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                object minObj = GetPropertyValue(db, candidates[i][0]);
+                object maxObj = GetPropertyValue(db, candidates[i][1]);
+                if (!(minObj is Point3d) || !(maxObj is Point3d)) continue;
                 Point3d min = (Point3d)minObj;
                 Point3d max = (Point3d)maxObj;
-                if (Math.Abs(min.X) > 1e12 || Math.Abs(min.Y) > 1e12 || Math.Abs(max.X) > 1e12 || Math.Abs(max.Y) > 1e12) return false;
-                if (!(min.X < max.X || min.Y < max.Y)) return false;
+                Log.Info("DwgMerger: header extents via " + candidates[i][0] + ": (" + min.X + "," + min.Y + "," + min.Z + ") - (" + max.X + "," + max.Y + "," + max.Z + ")");
+                if (Math.Abs(min.X) > 1e12 || Math.Abs(min.Y) > 1e12 || Math.Abs(max.X) > 1e12 || Math.Abs(max.Y) > 1e12) continue;
+                if (!(min.X < max.X || min.Y < max.Y)) continue;
                 target.Add(min.X, min.Y, min.Z);
                 target.Add(max.X, max.Y, max.Z);
                 return true;
             }
-            catch { return false; }
+            return false;
+        }
+
+        /// <summary>
+        /// Last-resort measurement: clone the sheet's content block into a temporary
+        /// block in the host (working) database and measure there, where AutoCAD
+        /// computes extents reliably. The temporary block is erased immediately;
+        /// <see cref="CleanupMeasureBlocks"/> sweeps any leftovers before saving.
+        /// </summary>
+        private ExtentInfo MeasureViaHostClone(Database src, string contentBlockName, SheetInventory inventory)
+        {
+            ExtentInfo result = new ExtentInfo();
+            try
+            {
+                using (Transaction srcTr = StartTx(src))
+                using (Transaction tr = StartTx(_target))
+                {
+                    BlockTable hostBlocks = tr.GetObject(_target.BlockTableId, OpenMode.ForWrite) as BlockTable;
+                    if (hostBlocks == null) return result;
+                    string tempName = "SM_MEASURE_" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                    BlockTableRecord tempBlock = new BlockTableRecord();
+                    tempBlock.Name = tempName;
+                    ObjectId tempBlockId = hostBlocks.Add(tempBlock);
+                    tr.AddNewlyCreatedDBObject(tempBlock, true);
+
+                    ObjectId srcBlockId = ObjectId.Null;
+                    try
+                    {
+                        BlockTable srcBlocks = srcTr.GetObject(src.BlockTableId, OpenMode.ForRead) as BlockTable;
+                        if (srcBlocks != null && !string.IsNullOrEmpty(contentBlockName) && srcBlocks.Has(contentBlockName))
+                        {
+                            srcBlockId = srcBlocks[contentBlockName];
+                        }
+                    }
+                    catch { }
+                    if (!srcBlockId.IsNull)
+                    {
+                        BlockTableRecord srcBlock = srcTr.GetObject(srcBlockId, OpenMode.ForRead) as BlockTableRecord;
+                        if (srcBlock != null)
+                        {
+                            ObjectIdCollection ids = new ObjectIdCollection();
+                            foreach (ObjectId id in srcBlock)
+                            {
+                                try
+                                {
+                                    Entity candidate = srcTr.GetObject(id, OpenMode.ForRead) as Entity;
+                                    if (candidate is Viewport) continue;
+                                }
+                                catch { }
+                                ids.Add(id);
+                            }
+                            if (ids.Count > 0)
+                            {
+                                IdMapping mapping = new IdMapping();
+                                _target.WblockCloneObjects(ids, tempBlockId, mapping, DuplicateRecordCloning.Ignore, true);
+                                BlockTableRecord tempDef = tr.GetObject(tempBlockId, OpenMode.ForRead) as BlockTableRecord;
+                                if (tempDef != null)
+                                {
+                                    foreach (ObjectId cid in tempDef)
+                                    {
+                                        Entity ce = null;
+                                        try { ce = tr.GetObject(cid, OpenMode.ForRead) as Entity; } catch { }
+                                        if (ce == null) continue;
+                                        ExtentInfo m = MeasureEntity(tr, ce, 0, inventory);
+                                        if (m.Has)
+                                        {
+                                            result.Add(m.MinX, m.MinY, m.MinZ);
+                                            result.Add(m.MaxX, m.MaxY, m.MaxZ);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    try
+                    {
+                        BlockTableRecord tempDef2 = tr.GetObject(tempBlockId, OpenMode.ForWrite) as BlockTableRecord;
+                        if (tempDef2 != null)
+                        {
+                            List<ObjectId> owned = new List<ObjectId>();
+                            foreach (ObjectId cid in tempDef2) owned.Add(cid);
+                            foreach (ObjectId cid in owned)
+                            {
+                                try { Entity ce = tr.GetObject(cid, OpenMode.ForWrite) as Entity; if (ce != null) ce.Erase(true); } catch { }
+                            }
+                            tempDef2.Erase(true);
+                        }
+                    }
+                    catch { }
+
+                    tr.Commit();
+                    srcTr.Commit();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("DwgMerger: host-clone measurement had trouble (non-fatal): " + ex.Message);
+            }
+            return result;
+        }
+
+        private void CleanupMeasureBlocks()
+        {
+            try
+            {
+                using (Transaction tr = StartTx(_target))
+                {
+                    BlockTable blocks = tr.GetObject(_target.BlockTableId, OpenMode.ForRead) as BlockTable;
+                    if (blocks == null) return;
+                    List<ObjectId> temps = new List<ObjectId>();
+                    foreach (ObjectId id in blocks)
+                    {
+                        try
+                        {
+                            BlockTableRecord btr = tr.GetObject(id, OpenMode.ForRead) as BlockTableRecord;
+                            if (btr != null && !btr.IsAnonymous && !btr.IsLayout && btr.Name != null && btr.Name.StartsWith("SM_MEASURE_", StringComparison.Ordinal))
+                            {
+                                temps.Add(id);
+                            }
+                        }
+                        catch { }
+                    }
+                    foreach (ObjectId id in temps)
+                    {
+                        try
+                        {
+                            BlockTableRecord btr = tr.GetObject(id, OpenMode.ForWrite) as BlockTableRecord;
+                            if (btr == null) continue;
+                            List<ObjectId> owned = new List<ObjectId>();
+                            foreach (ObjectId eid in btr) owned.Add(eid);
+                            foreach (ObjectId eid in owned)
+                            {
+                                try { Entity e = tr.GetObject(eid, OpenMode.ForWrite) as Entity; if (e != null) e.Erase(true); } catch { }
+                            }
+                            btr.Erase(true);
+                        }
+                        catch { }
+                    }
+                    tr.Commit();
+                }
+            }
+            catch (Exception ex) { Log.Warn("DwgMerger: measure-block cleanup had trouble (non-fatal): " + ex.Message); }
         }
 
         private static void AddDistinct(List<string> list, string value)
