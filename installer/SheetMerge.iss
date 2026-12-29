@@ -65,11 +65,11 @@ begin
   if CurStep = ssPostInstall then
   begin
     Root := ExpandConstant('{userappdata}') + '\SheetMerge';
-    if RevitInstalled('2023') then WriteAddin('2023', Root + '\Revit2023\SheetMerge.Revit2023.dll');
-    if RevitInstalled('2024') then WriteAddin('2024', Root + '\Revit2024\SheetMerge.Revit2024.dll');
-    if RevitInstalled('2025') then WriteAddin('2025', Root + '\Revit2025\SheetMerge.Revit2025.dll');
-    if RevitInstalled('2026') then WriteAddin('2026', Root + '\Revit2026\SheetMerge.Revit2026.dll');
-    if RevitInstalled('2027') then WriteAddin('2027', Root + '\Revit2027\SheetMerge.Revit2027.dll');
+    if RevitInstalled('2023') and FileExists(Root + '\Revit2023\SheetMerge.Revit2023.dll') then WriteAddin('2023', Root + '\Revit2023\SheetMerge.Revit2023.dll');
+    if RevitInstalled('2024') and FileExists(Root + '\Revit2024\SheetMerge.Revit2024.dll') then WriteAddin('2024', Root + '\Revit2024\SheetMerge.Revit2024.dll');
+    if RevitInstalled('2025') and FileExists(Root + '\Revit2025\SheetMerge.Revit2025.dll') then WriteAddin('2025', Root + '\Revit2025\SheetMerge.Revit2025.dll');
+    if RevitInstalled('2026') and FileExists(Root + '\Revit2026\SheetMerge.Revit2026.dll') then WriteAddin('2026', Root + '\Revit2026\SheetMerge.Revit2026.dll');
+    if RevitInstalled('2027') and FileExists(Root + '\Revit2027\SheetMerge.Revit2027.dll') then WriteAddin('2027', Root + '\Revit2027\SheetMerge.Revit2027.dll');
   end;
 end;
 

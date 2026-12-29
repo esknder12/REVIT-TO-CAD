@@ -116,6 +116,9 @@ Write-Host "    Found: $iscc"
 foreach ($year in 2023, 2024, 2025, 2026, 2027) {
     $dir = Join-Path $DistDir "Revit$year\SheetMerge"
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    if (-not (Get-ChildItem $dir -File -ErrorAction SilentlyContinue)) {
+        Set-Content -Path (Join-Path $dir "placeholder.txt") -Value "No SheetMerge edition was built for Revit $year on this machine." -Encoding utf8
+    }
 }
 Write-Host "`n[3/3] Compiling $ExeName ..."
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
