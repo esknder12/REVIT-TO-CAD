@@ -1386,12 +1386,14 @@ namespace SheetMerge.AutoCAD.Shared
             }
 
             // Bind any external references that slipped through, so none remain.
-            if (_sawXref)
+            // Unconditional: Revit sheet exports reference view geometry via
+            // X1-style external blocks; unbound, the merged plans would be
+            // empty once the temporary workspace is cleaned up.
             {
                 try
                 {
                     BindExternalReferences();
-                    _result.Warnings.Add("External references found in exported sheets were bound into the merged file.");
+                    if (_sawXref) _result.Warnings.Add("External references found in exported sheets were bound into the merged file.");
                 }
                 catch (Exception ex)
                 {
@@ -1935,6 +1937,10 @@ namespace SheetMerge.AutoCAD.Shared
                 BlockTable blocks = tr.GetObject(db.BlockTableId, OpenMode.ForRead) as BlockTable;
                 if (blocks == null) return;
                 int examined = 0;
+                ExtentInfo best = null;
+                string bestName = null;
+                string bestSource = null;
+                double bestArea = -1.0;
                 for (int pass = 0; pass < 2 && !inventory.ModelExtents.Has; pass++)
                 {
                     foreach (ObjectId id in blocks)
@@ -1973,12 +1979,23 @@ namespace SheetMerge.AutoCAD.Shared
                         }
                         if (found.Has)
                         {
-                            inventory.ModelExtents = found;
-                            inventory.ContentBlockName = bname;
-                            inventory.ContentSource = pass == 0 ? "discovered" : "discovered-anonymous";
-                            Log.Info("DwgMerger: content discovered in block '" + bname + "' (source=" + inventory.ContentSource + ", size=" + found.Width + "x" + found.Height + ")");
+                            double foundArea = found.Width * found.Height;
+                            if (best == null || foundArea > bestArea)
+                            {
+                                best = found;
+                                bestArea = foundArea;
+                                bestName = bname;
+                                bestSource = pass == 0 ? "discovered" : "discovered-anonymous";
+                            }
                         }
                     }
+                }
+                if (best != null && best.Has)
+                {
+                    inventory.ModelExtents = best;
+                    inventory.ContentBlockName = bestName;
+                    inventory.ContentSource = bestSource;
+                    Log.Info("DwgMerger: content discovered in block '" + bestName + "' (source=" + bestSource + ", size=" + best.Width + "x" + best.Height + ")");
                 }
             }
             catch (Exception ex) { Log.Warn("DwgMerger: block content discovery had trouble (non-fatal): " + ex.Message); }
