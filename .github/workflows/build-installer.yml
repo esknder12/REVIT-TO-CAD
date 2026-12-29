@@ -82,7 +82,9 @@ jobs:
           $isccOutput = & $iscc "installer\SheetMerge.iss" 2>&1
           $isccOutput | ForEach-Object { Write-Host $_ }
           if ($LASTEXITCODE -ne 0) {
-            $isccOutput | ForEach-Object { Write-Output "::error::$_" }
+            # Only error-matching lines become annotations (output can be hundreds
+            # of lines and GitHub caps stored annotations per check run).
+            $isccOutput | Where-Object { "$_" -match '(?i)error' } | ForEach-Object { Write-Output "::error::installer: $_" }
             throw "Inno Setup compile failed with exit code $LASTEXITCODE"
           }
           $exe = Get-Item "dist/installer/SheetMerge-Setup-1.0.0.exe"

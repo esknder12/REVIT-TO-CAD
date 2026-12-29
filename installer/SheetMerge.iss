@@ -31,8 +31,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 function RevitInstalled(Year: string): Boolean;
 var Dir: string;
 begin
-  Dir := ExpandConstant('{pf}') + '\Autodesk\Revit ' + Year;
-  if DirExists(Dir + '\Revit.exe') then
+  Dir := ExpandConstant('{commonpf}') + '\Autodesk\Revit ' + Year;
+  if FileExists(Dir + '\Revit.exe') then
     Result := True
   else
     Result := DirExists(Dir);
