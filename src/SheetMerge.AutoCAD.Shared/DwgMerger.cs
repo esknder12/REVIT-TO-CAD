@@ -1540,6 +1540,23 @@ namespace SheetMerge.AutoCAD.Shared
                             {
                                 inventory.ModelEntityTypeNames.Add(entityTypeName);
                             }
+                            BlockReference brDiag = entity as BlockReference;
+                            if (brDiag != null)
+                            {
+                                try
+                                {
+                                    BlockTableRecord defDiag = tr.GetObject(brDiag.BlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
+                                    int defCount = 0;
+                                    string defName = "?";
+                                    if (defDiag != null)
+                                    {
+                                        defName = defDiag.Name;
+                                        foreach (ObjectId did in defDiag) defCount++;
+                                    }
+                                    Log.Info("DwgMerger: model block reference -> block '" + defName + "' with " + defCount + " definition entities, position=(" + brDiag.Position.X + "," + brDiag.Position.Y + ")");
+                                }
+                                catch (Exception ex) { Log.Warn("DwgMerger: block reference diagnosis failed: " + ex.Message); }
+                            }
                             ExtentInfo measured = MeasureEntity(tr, entity, 0, inventory);
                             if (measured.Has)
                             {
@@ -1683,6 +1700,8 @@ namespace SheetMerge.AutoCAD.Shared
             }
             catch (Exception ex) { RecordExtentsError(inventory, ex); }
 
+            if (TryManualExtents(entity, result)) return result;
+
             if (depth >= 3 || tr == null) return result;
             BlockReference blockRef = entity as BlockReference;
             if (blockRef == null) return result;
@@ -1819,6 +1838,8 @@ namespace SheetMerge.AutoCAD.Shared
                         }
                     }
 
+                    Log.Info("DwgMerger: host-clone measure result: has=" + result.Has + (result.Has ? " size=" + result.Width + "x" + result.Height + " min=(" + result.MinX + "," + result.MinY + ")" : string.Empty));
+
                     try
                     {
                         BlockTableRecord tempDef2 = tr.GetObject(tempBlockId, OpenMode.ForWrite) as BlockTableRecord;
@@ -1887,6 +1908,74 @@ namespace SheetMerge.AutoCAD.Shared
                 }
             }
             catch (Exception ex) { Log.Warn("DwgMerger: measure-block cleanup had trouble (non-fatal): " + ex.Message); }
+        }
+
+        /// <summary>
+        /// Extents from raw entity geometry (endpoints, vertices, centres). Pure math
+        /// on DXF data - available in any database, unlike GeometricExtents which
+        /// AutoCAD 2024 refuses (eNullExtents) for Revit-exported block contents in
+        /// side databases and even in temporary blocks.
+        /// </summary>
+        private static bool TryManualExtents(Entity entity, ExtentInfo target)
+        {
+            try
+            {
+                Line line = entity as Line;
+                if (line != null)
+                {
+                    target.Add(line.StartPoint.X, line.StartPoint.Y, line.StartPoint.Z);
+                    target.Add(line.EndPoint.X, line.EndPoint.Y, line.EndPoint.Z);
+                    return true;
+                }
+                Polyline poly = entity as Polyline;
+                if (poly != null)
+                {
+                    for (int i = 0; i < poly.NumberOfVertices; i++)
+                    {
+                        Point3d p = poly.GetPoint3dAt(i);
+                        target.Add(p.X, p.Y, p.Z);
+                    }
+                    return poly.NumberOfVertices > 0;
+                }
+                Circle circle = entity as Circle;
+                if (circle != null)
+                {
+                    AddCircleBox(target, circle.Center, circle.Radius);
+                    return true;
+                }
+                Arc arc = entity as Arc;
+                if (arc != null)
+                {
+                    AddCircleBox(target, arc.Center, arc.Radius);
+                    return true;
+                }
+                Autodesk.AutoCAD.DatabaseServices.Point pointEntity = entity as Autodesk.AutoCAD.DatabaseServices.Point;
+                if (pointEntity != null)
+                {
+                    target.Add(pointEntity.Position.X, pointEntity.Position.Y, pointEntity.Position.Z);
+                    return true;
+                }
+                DBText text = entity as DBText;
+                if (text != null)
+                {
+                    target.Add(text.Position.X, text.Position.Y, text.Position.Z);
+                    return true;
+                }
+                MText mtext = entity as MText;
+                if (mtext != null)
+                {
+                    target.Add(mtext.Location.X, mtext.Location.Y, mtext.Location.Z);
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static void AddCircleBox(ExtentInfo target, Point3d center, double radius)
+        {
+            target.Add(center.X - radius, center.Y - radius, center.Z);
+            target.Add(center.X + radius, center.Y + radius, center.Z);
         }
 
         private static void AddDistinct(List<string> list, string value)
