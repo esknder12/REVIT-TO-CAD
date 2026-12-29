@@ -15,13 +15,32 @@
 
   <PropertyGroup>
     <AutoCad2025Path Condition="'$(AutoCad2025Path)' == ''">C:\Program Files\Autodesk\AutoCAD 2025</AutoCad2025Path>
+    <AutoCadNuGetVersion Condition="'$(AutoCadNuGetVersion)' == ''">2025.*</AutoCadNuGetVersion>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\SheetMerge.Core\SheetMerge.Core.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
+  <!-- CI ONLY: when UseNuGetApi=true (GitHub Actions, no local AutoCAD), the AutoCAD API
+       assemblies come from the community NuGet packages by Chuongmep (compile-only,
+       runtime excluded - AutoCAD ships the real assemblies). Local builds unchanged. -->
+  <ItemGroup Condition="'$(UseNuGetApi)' == 'true'">
+    <PackageReference Include="Chuongmep.Acad.Api.acdbmgd" Version="$(AutoCadNuGetVersion)">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+    <PackageReference Include="Chuongmep.Acad.Api.acmgd" Version="$(AutoCadNuGetVersion)">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+    <PackageReference Include="Chuongmep.Acad.Api.accoremgd" Version="$(AutoCadNuGetVersion)">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+    <PackageReference Include="Chuongmep.Acad.Api.AdWindows" Version="$(AutoCadNuGetVersion)">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseNuGetApi)' != 'true'">
     <Reference Include="AcDbMgd">
       <HintPath>$(AutoCad2025Path)\AcDbMgd.dll</HintPath>
       <Private>false</Private>

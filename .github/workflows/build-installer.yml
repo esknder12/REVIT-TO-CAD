@@ -1,0 +1,88 @@
+name: Build SheetMerge EXE
+
+# Builds the SheetMerge installer EXE on a Windows runner and publishes it as a
+# downloadable artifact (and as the release/ copy in this repository when a human
+# re-commits it). The CI runner has no Revit/AutoCAD installed, so the Revit 2026
+# add-in and the AutoCAD (net8) merge plug-in are compiled against compile-only
+# NuGet reference assemblies (UseNuGetApi=true). For editions of every Revit
+# version you have locally, use tools\build-installer.ps1 on your own PC.
+#
+# Download: after a green run, open the run -> Artifacts -> SheetMerge-Setup-1.0.0
+# -> SheetMerge-Setup-1.0.0.exe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - arena/**
+
+permissions:
+  contents: read
+
+jobs:
+  build-exe:
+    name: Build installer EXE (Revit 2026 edition)
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Run core unit tests
+        shell: pwsh
+        run: dotnet test tests/SheetMerge.Core.Tests/SheetMerge.Core.Tests.csproj -c Release --nologo
+
+      - name: Build Revit 2026 add-in (NuGet API references)
+        shell: pwsh
+        run: dotnet build src/SheetMerge.Revit2026/SheetMerge.Revit2026.csproj -c Release --nologo -p:UseNuGetApi=true
+
+      - name: Build AutoCAD merge plug-in (NuGet API references)
+        shell: pwsh
+        run: dotnet build src/SheetMerge.AutoCAD2025/SheetMerge.AutoCAD2025.csproj -c Release --nologo -p:UseNuGetApi=true
+
+      - name: Stage installer payload
+        shell: pwsh
+        run: |
+          $stage = "dist/Revit2026/SheetMerge"
+          New-Item -ItemType Directory -Force -Path "$stage/AutoCAD/net8" | Out-Null
+          Copy-Item "src/SheetMerge.Revit2026/bin/Release/net8.0-windows/SheetMerge.Revit2026.dll" "$stage/"
+          Copy-Item "src/SheetMerge.Revit2026/bin/Release/net8.0-windows/SheetMerge.Core.dll" "$stage/"
+          Copy-Item "src/SheetMerge.AutoCAD2025/bin/Release/net8.0-windows/SheetMerge.AutoCAD.dll" "$stage/AutoCAD/net8/"
+          Copy-Item "src/SheetMerge.AutoCAD2025/bin/Release/net8.0-windows/SheetMerge.Core.dll" "$stage/AutoCAD/net8/"
+          Get-ChildItem -Recurse $stage | Select-Object FullName, Length
+          # The installer script only embeds editions for Revit versions it detects
+          # on the build machine. The runner has no Revit, so present a stub folder
+          # to include the 2026 payload; on the end user's PC the check runs for real.
+          New-Item -ItemType Directory -Force -Path "C:\Program Files\Autodesk\Revit 2026" | Out-Null
+          New-Item -ItemType File -Force -Path "C:\Program Files\Autodesk\Revit 2026\Revit.exe" | Out-Null
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+
+      - name: Compile installer EXE
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after choco install innosetup" }
+          & $iscc "installer\SheetMerge.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compile failed with exit code $LASTEXITCODE" }
+          $exe = Get-Item "dist/installer/SheetMerge-Setup-1.0.0.exe"
+          if (-not $exe) { throw "Installer EXE was not produced" }
+          Write-Host "Produced $($exe.FullName) ($([math]::Round($exe.Length/1MB,2)) MB)"
+
+      - name: Upload installer EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SheetMerge-Setup-1.0.0
+          path: dist/installer/SheetMerge-Setup-1.0.0.exe
+          retention-days: 90
+          if-no-files-found: error

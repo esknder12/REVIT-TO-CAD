@@ -8,6 +8,7 @@ dist/
 
 # Installer output
 *.exe
+!release/*.exe
 !**/accoreconsole.exe
 
 # Local Revit/AutoCAD test files kept out of git

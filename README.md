@@ -58,6 +58,13 @@ Just want it on your own PC, no EXE? Skip the installer step:
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Install
 ```
 
+**Or get the EXE from GitHub Actions (no local build):** the
+`Build SheetMerge EXE` workflow (.github/workflows/build-installer.yml) builds on a
+Windows runner and publishes `SheetMerge-Setup-1.0.0.exe` as a downloadable artifact
+(open the run → Artifacts). That CI build contains the **Revit 2026** edition compiled
+against NuGet API assemblies; use the local script above to build every Revit version
+you have installed.
+
 Manual alternative: run `tools\build.ps1` (staging only), then open
 `installer\SheetMerge.iss` in Inno Setup 6 and compile.
 

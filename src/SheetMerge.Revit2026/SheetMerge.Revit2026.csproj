@@ -29,7 +29,14 @@
     <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />
   </ItemGroup>
 
-  <ItemGroup>
+  <!-- CI ONLY: when UseNuGetApi=true (GitHub Actions, no local Revit), the Revit API
+       assemblies come from the community NuGet package instead of a local install.
+       Local builds are unchanged (default HintPath references below). -->
+  <ItemGroup Condition="'$(UseNuGetApi)' == 'true'">
+    <PackageReference Include="Revit_All_Main_Versions_API_x64" Version="2026.0.0" IncludeAssets="build;compile" PrivateAssets="All" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseNuGetApi)' != 'true'">
     <Reference Include="RevitAPI">
       <HintPath>$(Revit2026Path)\RevitAPI.dll</HintPath>
       <Private>false</Private>
