@@ -196,6 +196,20 @@ namespace SheetMerge.AutoCAD.Shared
                     catch (Exception ex) { Log.Warn("DwgMerger: document-open measurement failed for sheet " + entry.SheetNumber + " (non-fatal): " + ex.Message); }
                 }
 
+                if (!inventory.ModelExtents.Has && entry.IncludeModelSpace)
+                {
+                    try
+                    {
+                        using (Database src2 = OpenReadOnly(entry.SourceDwgPath))
+                        using (Transaction tr2 = StartTx(src2))
+                        {
+                            DiscoverBlockContent(src2, tr2, inventory);
+                            tr2.Commit();
+                        }
+                    }
+                    catch (Exception ex) { Log.Warn("DwgMerger: block content discovery failed for sheet " + entry.SheetNumber + " (non-fatal): " + ex.Message); }
+                }
+
                 _inventories[entry.Index] = inventory;
                 Log.Info("DwgMerger: sheet " + entry.SheetNumber + " inventory: modelEntities=" + inventory.ModelExtents.EntityCount
                     + " types=[" + string.Join(", ", inventory.ModelEntityTypeNames.ToArray()) + "]"
@@ -292,6 +306,7 @@ namespace SheetMerge.AutoCAD.Shared
 
             try
             {
+                try { if (_doc != null) _doc.Activate(); } catch { }
                 ObjectId layoutId = LayoutManager.Current.GetLayoutId(hostLayoutName);
                 using (Transaction tr = StartTx(_target))
                 {
@@ -451,8 +466,15 @@ namespace SheetMerge.AutoCAD.Shared
                     if (entry.IncludeModelSpace)
                     {
                         ObjectId dstModelId = ModelSpaceId(tr);
+                        HashSet<ObjectId> beforeIds = new HashSet<ObjectId>();
+                        try
+                        {
+                            BlockTableRecord dstModelBefore = tr.GetObject(dstModelId, OpenMode.ForRead) as BlockTableRecord;
+                            if (dstModelBefore != null) foreach (ObjectId existingId in dstModelBefore) beforeIds.Add(existingId);
+                        }
+                        catch { }
                         IdMapping mapping = CloneEntities(src, srcTr, tr, srcModelId, dstModelId, true);
-                        modelCount = TransformClonedEntities(tr, mapping, srcModelId, factor, delta, outcome);
+                        modelCount = TransformNewModelEntities(tr, dstModelId, beforeIds, factor, delta, outcome);
                     }
                     outcome.ModelObjects = modelCount;
 
@@ -609,8 +631,56 @@ namespace SheetMerge.AutoCAD.Shared
                 ids.Add(id);
             }
             if (ids.Count == 0) return mapping;
-            _target.WblockCloneObjects(ids, dstBtrId, mapping, DuplicateRecordCloning.Ignore, true);
+            _target.WblockCloneObjects(ids, dstBtrId, mapping, DuplicateRecordCloning.MangleName, true);
             return mapping;
+        }
+
+        /// <summary>
+        /// Moves a cloned sheet's model objects into its tile. Uses a before/after
+        /// snapshot of model space instead of the clone IdMapping: new entities are
+        /// exactly those not present before cloning. (The mapping-based version
+        /// silently moved nothing when pair lookup or owner checks failed.)
+        /// </summary>
+        private int TransformNewModelEntities(Transaction tr, ObjectId dstModelId, HashSet<ObjectId> beforeIds, double factor, Vector3d delta, SheetMergeOutcome outcome)
+        {
+            int transformed = 0;
+            int failures = 0;
+            try
+            {
+                BlockTableRecord dstModel = tr.GetObject(dstModelId, OpenMode.ForRead) as BlockTableRecord;
+                if (dstModel == null) return 0;
+                List<ObjectId> newIds = new List<ObjectId>();
+                foreach (ObjectId id in dstModel)
+                {
+                    if (beforeIds == null || !beforeIds.Contains(id)) newIds.Add(id);
+                }
+                for (int i = 0; i < newIds.Count; i++)
+                {
+                    try
+                    {
+                        Entity entity = tr.GetObject(newIds[i], OpenMode.ForWrite) as Entity;
+                        if (entity == null || entity is Viewport) continue;
+                        ApplyTileTransform(entity, factor, delta);
+                        transformed++;
+                    }
+                    catch { failures++; }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("DwgMerger: new-entity transform step had trouble: " + ex.Message);
+            }
+            string sheetLabel = outcome != null ? outcome.SheetNumber : "?";
+            Log.Info("DwgMerger: sheet " + sheetLabel + " tile transform: moved=" + transformed + " failures=" + failures + " delta=(" + delta.X + "," + delta.Y + ")");
+            if (outcome != null && transformed == 0)
+            {
+                outcome.Warnings.Add("No model objects could be moved into this sheet's tile; check this sheet's position in AutoCAD.");
+            }
+            else if (outcome != null && failures > 0)
+            {
+                outcome.Warnings.Add(failures + " object(s) could not be moved into their tile automatically; check this sheet's position in AutoCAD.");
+            }
+            return transformed;
         }
 
         private int TransformClonedEntities(Transaction tr, IdMapping mapping, ObjectId srcBtrId, double factor, Vector3d delta, SheetMergeOutcome outcome)
@@ -759,6 +829,7 @@ namespace SheetMerge.AutoCAD.Shared
         {
             try
             {
+                try { if (_doc != null) _doc.Activate(); } catch { }
                 object manager = LayoutManager.Current;
                 string[] candidateMethods = new string[] { "CreateLayout", "AddLayout" };
                 for (int i = 0; i < candidateMethods.Length; i++)
@@ -1416,6 +1487,33 @@ namespace SheetMerge.AutoCAD.Shared
 
             string outputFolder = Path.GetDirectoryName(_manifest.OutputPath);
             if (!string.IsNullOrEmpty(outputFolder)) Directory.CreateDirectory(outputFolder);
+            try
+            {
+                using (Transaction tr = StartTx(_target))
+                {
+                    ExtentInfo finalExtents = new ExtentInfo();
+                    BlockTableRecord finalModel = tr.GetObject(ModelSpaceId(tr), OpenMode.ForRead) as BlockTableRecord;
+                    if (finalModel != null)
+                    {
+                        foreach (ObjectId fid in finalModel)
+                        {
+                            Entity fe = null;
+                            try { fe = tr.GetObject(fid, OpenMode.ForRead) as Entity; } catch { }
+                            if (fe == null) continue;
+                            try
+                            {
+                                Extents3d fe2 = fe.GeometricExtents;
+                                finalExtents.Add(fe2.MinPoint.X, fe2.MinPoint.Y, fe2.MinPoint.Z);
+                                finalExtents.Add(fe2.MaxPoint.X, fe2.MaxPoint.Y, fe2.MaxPoint.Z);
+                            }
+                            catch { }
+                        }
+                    }
+                    Log.Info("DwgMerger: final model extents: has=" + finalExtents.Has + (finalExtents.Has ? " min=(" + finalExtents.MinX + "," + finalExtents.MinY + ") size=" + finalExtents.Width + "x" + finalExtents.Height : string.Empty));
+                    tr.Commit();
+                }
+            }
+            catch (Exception ex) { Log.Warn("DwgMerger: final extents check had trouble (non-fatal): " + ex.Message); }
             _target.SaveAs(_manifest.OutputPath, version);
 
             try
@@ -1643,12 +1741,6 @@ namespace SheetMerge.AutoCAD.Shared
                 {
                     inventory.ContentSource = "header";
                 }
-                if (!inventory.ModelExtents.Has)
-                {
-                    try { DiscoverBlockContent(db, tr, inventory); }
-                    catch (Exception ex) { Log.Warn("DwgMerger: block content discovery failed (non-fatal): " + ex.Message); }
-                }
-
                 tr.Commit();
             }
             }
@@ -1955,6 +2047,7 @@ namespace SheetMerge.AutoCAD.Shared
             finally
             {
                 try { if (doc != null) doc.CloseAndDiscard(); } catch { }
+                try { if (_doc != null) _doc.Activate(); } catch { }
             }
             return result;
         }
