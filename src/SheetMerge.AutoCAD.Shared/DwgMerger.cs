@@ -1,0 +1,1294 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using Autodesk.AutoCAD.ApplicationServices;
+using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.Geometry;
+using SheetMerge.Core;
+
+namespace SheetMerge.AutoCAD.Shared
+{
+    internal class ExtentInfo
+    {
+        public double MinX, MinY, MinZ, MaxX, MaxY, MaxZ;
+        public bool Has;
+        public int EntityCount;
+
+        public double Width { get { return Has ? MaxX - MinX : 0; } }
+        public double Height { get { return Has ? MaxY - MinY : 0; } }
+
+        public void Add(double x, double y, double z)
+        {
+            if (!Has)
+            {
+                MinX = MaxX = x; MinY = MaxY = y; MinZ = MaxZ = z; Has = true;
+            }
+            else
+            {
+                if (x < MinX) MinX = x;
+                if (y < MinY) MinY = y;
+                if (z < MinZ) MinZ = z;
+                if (x > MaxX) MaxX = x;
+                if (y > MaxY) MaxY = y;
+                if (z > MaxZ) MaxZ = z;
+            }
+        }
+    }
+
+    internal class SheetInventory
+    {
+        public List<string> Layers = new List<string>();
+        public List<string> Fonts = new List<string>();
+        public List<string> ImagePaths = new List<string>();
+        public List<string> XrefBlocks = new List<string>();
+        public List<string> LayoutNames = new List<string>();
+        public ExtentInfo ModelExtents = new ExtentInfo();
+    }
+
+    /// <summary>
+    /// Merges per-sheet DWGs into the host drawing opened by accoreconsole.
+    ///
+    /// Design notes (fidelity rules from the product specification):
+    ///  * The host drawing is a copy of the first exported sheet, so its layers, styles,
+    ///    blocks and page is untouched Revit output — the merger adds no layers of its own.
+    ///  * Same-named layers/styles from later sheets are ignored (the first definition wins,
+    ///    which is identical because every sheet uses the same Revit export setup).
+    ///  * Clashing block definitions are *renamed* (DuplicateRecordCloning.MangleName),
+    ///    never overwritten, so earlier tiles keep referencing their original blocks.
+    ///  * Tiles are translated so their lower-left corner sits at the arranged origin
+    ///    (first tile at 0,0) and optionally scaled for Real-size mode.
+    ///  * Every sheet runs in its own try/catch + transaction: one bad sheet cannot
+    ///    roll back or corrupt the sheets that already merged.
+    /// </summary>
+    public class DwgMerger
+    {
+        private Document _doc;
+        private Database _target;
+        private MergeManifest _manifest;
+        private MergeResult _result;
+        private readonly Dictionary<int, SheetInventory> _inventories = new Dictionary<int, SheetInventory>();
+        private readonly Dictionary<int, SheetMergeOutcome> _outcomes = new Dictionary<int, SheetMergeOutcome>();
+        private readonly Dictionary<int, ExtentInfo> _extents = new Dictionary<int, ExtentInfo>();
+        private readonly Dictionary<int, TilePlacement> _placements = new Dictionary<int, TilePlacement>();
+        private HashSet<string> _assignedLayoutNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private int _hostIndex = -1;
+        private bool _hostLayoutHandled;
+        private bool _anyLayout;
+        private bool _anyModel;
+        private bool _sawXref;
+
+        public void Run(Document doc, string manifestPath, MergeResult result)
+        {
+            _doc = doc;
+            _target = doc.Database;
+            _result = result;
+
+            _manifest = JsonStore.Load<MergeManifest>(manifestPath, delegate { return null; });
+            if (_manifest == null)
+            {
+                result.Success = false;
+                result.Message = "The merge manifest ('" + manifestPath + "') could not be read.";
+                return;
+            }
+            if (_manifest.Sheets == null || _manifest.Sheets.Count == 0)
+            {
+                result.Success = false;
+                result.Message = "The merge manifest contains no sheets.";
+                return;
+            }
+
+            Log.Info("DwgMerger: merging " + _manifest.Sheets.Count + " sheet(s) into '" + _manifest.OutputPath + "' (" + _manifest.OutputDwgVersion + ")");
+
+            try { _target.Insunits = UnitsValue.Millimeters; } catch { }
+
+            PassOneMeasureTiles();
+            if (_placements.Count == 0)
+            {
+                result.Success = false;
+                result.Message = "No sheet DWGs could be read (missing files or empty model space). See per-sheet errors.";
+                FinishResult();
+                return;
+            }
+
+            PrepareTarget();
+            PassTwoMergeSheets();
+            CleanupTargetLayouts();
+            CopyImagesAndCheckFonts();
+            VerifyLayersAndAudit();
+            SaveOutput();
+            FinishResult();
+        }
+
+        // ---------------------------------------------------------------- pass 1
+
+        private void PassOneMeasureTiles()
+        {
+            List<SheetManifestEntry> okEntries = new List<SheetManifestEntry>();
+            List<TileSize> okSizes = new List<TileSize>();
+
+            for (int i = 0; i < _manifest.Sheets.Count; i++)
+            {
+                SheetManifestEntry entry = _manifest.Sheets[i];
+                SheetMergeOutcome outcome = OutcomeFor(entry);
+                if (entry == null) continue;
+
+                if (entry.IncludeLayout) _anyLayout = true;
+                if (entry.IncludeModelSpace) _anyModel = true;
+
+                if (string.IsNullOrEmpty(entry.SourceDwgPath) || !File.Exists(entry.SourceDwgPath))
+                {
+                    outcome.Error = "Exported DWG is missing ('" + entry.SourceDwgPath + "').";
+                    continue;
+                }
+                outcome.Exported = true;
+
+                SheetInventory inventory = null;
+                try
+                {
+                    using (Database src = OpenReadOnly(entry.SourceDwgPath))
+                    {
+                        inventory = CollectInventory(src);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    outcome.Error = "Could not read exported DWG: " + ex.Message;
+                    Log.Error("DwgMerger: pass1 read failed for sheet " + entry.SheetNumber + ".", ex);
+                    continue;
+                }
+
+                _inventories[entry.Index] = inventory;
+                _extents[entry.Index] = inventory.ModelExtents;
+
+                if (inventory.XrefBlocks.Count > 0)
+                {
+                    _sawXref = true;
+                    outcome.Warnings.Add("This sheet's DWG contains external reference block(s) (" + string.Join(", ", inventory.XrefBlocks.ToArray()) + "). They are bound during the merge when possible; check the result in AutoCAD.");
+                }
+                if (entry.OtherViewportScales != null && entry.OtherViewportScales.Count > 0)
+                {
+                    outcome.Warnings.Add("Viewports at other scales keep their relative size; only the main viewport (1:" + entry.MainViewportScale + ") is at 1:1 in the merged file.");
+                }
+                if (!inventory.ModelExtents.Has)
+                {
+                    outcome.Error = "Exported DWG has no model space content to merge.";
+                    continue;
+                }
+                if (Math.Abs(inventory.ModelExtents.MinX) > 1e7 || Math.Abs(inventory.ModelExtents.MinY) > 1e7)
+                {
+                    outcome.Warnings.Add("Very large drawing coordinates were detected; this tile was moved near the origin (0,0) so it stays easy to find and plot.");
+                }
+
+                double factor = entry.ScaleFactor > 0 ? entry.ScaleFactor : 1.0;
+                okEntries.Add(entry);
+                okSizes.Add(new TileSize(inventory.ModelExtents.Width * factor, inventory.ModelExtents.Height * factor));
+            }
+
+            List<TilePlacement> placements = ArrangementEngine.Arrange(
+                okSizes, _manifest.Arrangement, _manifest.GapMm, _manifest.GapIsAuto, _manifest.ItemsPerRow);
+            for (int i = 0; i < okEntries.Count; i++)
+            {
+                _placements[okEntries[i].Index] = placements[i];
+                if (_hostIndex < 0) _hostIndex = okEntries[i].Index;
+            }
+        }
+
+        // ---------------------------------------------------------------- prepare
+
+        private void PrepareTarget()
+        {
+            // Seed the used-layout-name set with whatever layouts the host already has.
+            List<string> existing = SafeLayoutNames();
+            for (int i = 0; i < existing.Count; i++)
+            {
+                if (!string.Equals(existing[i], "Model", StringComparison.OrdinalIgnoreCase))
+                {
+                    _assignedLayoutNames.Add(existing[i]);
+                }
+            }
+
+            if (_anyLayout)
+            {
+                PrepareHostLayout();
+            }
+            else
+            {
+                DeleteAllNonModelLayouts();
+            }
+
+            if (!_anyModel)
+            {
+                DeleteAllModelSpaceEntities();
+            }
+            // If model space is wanted, the host sheet's own entities are kept and
+            // transformed to tile 0 during its pass — everything else is cloned in.
+        }
+
+        private void PrepareHostLayout()
+        {
+            if (_hostIndex < 0) return;
+            SheetManifestEntry hostEntry = EntryByIndex(_hostIndex);
+            if (hostEntry == null) return;
+            SheetInventory hostInventory;
+            if (!_inventories.TryGetValue(_hostIndex, out hostInventory) || hostInventory == null) return;
+            if (hostInventory.LayoutNames.Count == 0)
+            {
+                Log.Warn("DwgMerger: host sheet has no layout in its DWG; layouts will be created for every sheet.");
+                return;
+            }
+
+            string hostLayoutName = hostInventory.LayoutNames[0];
+            // Free the host layout's current name, then claim the desired sheet layout name.
+            _assignedLayoutNames.Remove(hostLayoutName);
+            string desired = string.IsNullOrEmpty(hostEntry.LayoutName) ? hostLayoutName : hostEntry.LayoutName;
+            string unique = NameRules.MakeUniqueLayoutName(desired, _assignedLayoutNames);
+
+            try
+            {
+                ObjectId layoutId = LayoutManager.Current.GetLayoutId(hostLayoutName);
+                using (Transaction tr = _target.StartTransaction())
+                {
+                    Layout layout = tr.GetObject(layoutId, OpenMode.ForWrite) as Layout;
+                    if (layout != null && !string.Equals(layout.LayoutName, unique, StringComparison.Ordinal))
+                    {
+                        layout.LayoutName = unique;
+                    }
+                    tr.Commit();
+                }
+                OutcomeFor(hostEntry).LayoutCreated = true;
+                OutcomeFor(hostEntry).LayoutName = unique;
+                _hostLayoutHandled = true;
+
+                // Any extra layouts the host sheet brought along are not sheet layouts we
+                // manage; they are removed in CleanupTargetLayouts because their names are
+                // not in _assignedLayoutNames... except the ones still seeded above. Free them:
+                for (int i = 1; i < hostInventory.LayoutNames.Count; i++)
+                {
+                    _assignedLayoutNames.Remove(hostInventory.LayoutNames[i]);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("DwgMerger: could not rename host layout '" + hostLayoutName + "'.", ex);
+                _assignedLayoutNames.Add(hostLayoutName);
+            }
+        }
+
+        // ---------------------------------------------------------------- pass 2
+
+        private void PassTwoMergeSheets()
+        {
+            for (int i = 0; i < _manifest.Sheets.Count; i++)
+            {
+                SheetManifestEntry entry = _manifest.Sheets[i];
+                if (entry == null) continue;
+                SheetMergeOutcome outcome = OutcomeFor(entry);
+                if (!_placements.ContainsKey(entry.Index)) continue; // already failed in pass 1
+
+                try
+                {
+                    if (entry.Index == _hostIndex)
+                    {
+                        MergeHostSheet(entry, outcome);
+                    }
+                    else
+                    {
+                        MergeClonedSheet(entry, outcome);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("DwgMerger: sheet " + entry.SheetNumber + " failed during merge.", ex);
+                    outcome.Error = "Merge failed for this sheet: " + ex.Message;
+                    outcome.Merged = false;
+                }
+            }
+        }
+
+        private void MergeHostSheet(SheetManifestEntry entry, SheetMergeOutcome outcome)
+        {
+            TilePlacement placement = _placements[entry.Index];
+            ExtentInfo extents = _extents[entry.Index];
+            double factor = entry.ScaleFactor > 0 ? entry.ScaleFactor : 1.0;
+            Vector3d delta = TileDelta(extents, placement, factor);
+
+            using (Transaction tr = _target.StartTransaction())
+            {
+                int transformed = 0;
+                if (entry.IncludeModelSpace)
+                {
+                    ObjectId modelId = ModelSpaceId(tr);
+                    transformed = TransformBlockRecordEntities(tr, modelId, factor, delta);
+                }
+                outcome.ModelObjects = transformed;
+                outcome.TileWidthMm = placement.Width;
+                outcome.TileHeightMm = placement.Height;
+                outcome.TileOriginX = placement.X;
+                outcome.TileOriginY = placement.Y;
+
+                if (entry.IncludeLayout && _hostLayoutHandled)
+                {
+                    AdjustLayoutViewports(tr, entry, factor, delta);
+                }
+                tr.Commit();
+            }
+            outcome.Merged = true;
+            Log.Info("DwgMerger: host sheet " + entry.SheetNumber + " placed at (" + placement.X + "," + placement.Y + ").");
+        }
+
+        private void MergeClonedSheet(SheetManifestEntry entry, SheetMergeOutcome outcome)
+        {
+            TilePlacement placement = _placements[entry.Index];
+            ExtentInfo extents = _extents[entry.Index];
+            double factor = entry.ScaleFactor > 0 ? entry.ScaleFactor : 1.0;
+            Vector3d delta = TileDelta(extents, placement, factor);
+            SheetInventory inventory = _inventories[entry.Index];
+
+            // Create target layouts first (LayoutManager works outside the clone transaction).
+            Dictionary<string, ObjectId> createdLayouts = new Dictionary<string, ObjectId>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, ObjectId> createdLayoutBtrs = new Dictionary<string, ObjectId>(StringComparer.OrdinalIgnoreCase);
+            if (entry.IncludeLayout)
+            {
+                for (int li = 0; li < inventory.LayoutNames.Count; li++)
+                {
+                    string srcName = inventory.LayoutNames[li];
+                    string desired = li == 0
+                        ? (string.IsNullOrEmpty(entry.LayoutName) ? srcName : entry.LayoutName)
+                        : srcName;
+                    string unique = NameRules.MakeUniqueLayoutName(desired, _assignedLayoutNames);
+                    ObjectId layoutId = CreateLayout(unique);
+                    if (!layoutId.IsNull)
+                    {
+                        createdLayouts[srcName] = layoutId;
+                        try
+                        {
+                            using (Transaction t = _target.StartTransaction())
+                            {
+                                Layout layout = t.GetObject(layoutId, OpenMode.ForRead) as Layout;
+                                if (layout != null) createdLayoutBtrs[srcName] = layout.BlockTableRecordId;
+                                t.Commit();
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Warn("DwgMerger: could not read new layout block for '" + unique + "': " + ex.Message);
+                        }
+                    }
+                }
+            }
+
+            using (Database src = OpenReadOnly(entry.SourceDwgPath))
+            {
+                using (Transaction srcTr = src.StartTransaction())
+                using (Transaction tr = _target.StartTransaction())
+                {
+                    CloneStylesAndTables(src, srcTr, tr);
+
+                    ObjectId srcModelId = ModelSpaceId(srcTr, src);
+                    CloneBlockDefinitions(src, srcTr, tr);
+
+                    int modelCount = 0;
+                    if (entry.IncludeModelSpace)
+                    {
+                        ObjectId dstModelId = ModelSpaceId(tr);
+                        IdMapping mapping = CloneEntities(src, srcTr, tr, srcModelId, dstModelId);
+                        modelCount = TransformClonedEntities(tr, mapping, srcModelId, factor, delta, outcome);
+                    }
+                    outcome.ModelObjects = modelCount;
+
+                    if (entry.IncludeLayout)
+                    {
+                        CloneLayouts(src, srcTr, tr, entry, inventory, createdLayouts, createdLayoutBtrs, factor, delta, outcome);
+                    }
+
+                    tr.Commit();
+                    srcTr.Commit();
+                }
+            }
+
+            outcome.TileWidthMm = placement.Width;
+            outcome.TileHeightMm = placement.Height;
+            outcome.TileOriginX = placement.X;
+            outcome.TileOriginY = placement.Y;
+            outcome.Merged = true;
+            Log.Info("DwgMerger: merged sheet " + entry.SheetNumber + " at (" + placement.X + "," + placement.Y + "), " + outcome.ModelObjects + " model objects.");
+        }
+
+        private void CloneLayouts(
+            Database src, Transaction srcTr, Transaction tr,
+            SheetManifestEntry entry, SheetInventory inventory,
+            Dictionary<string, ObjectId> createdLayouts,
+            Dictionary<string, ObjectId> createdLayoutBtrs,
+            double factor, Vector3d delta, SheetMergeOutcome outcome)
+        {
+            List<LayoutInfo> srcLayouts = GetLayouts(src, srcTr);
+            for (int i = 0; i < srcLayouts.Count; i++)
+            {
+                LayoutInfo srcLayout = srcLayouts[i];
+                ObjectId dstBtr;
+                if (!createdLayoutBtrs.TryGetValue(srcLayout.Name, out dstBtr) || dstBtr.IsNull) continue;
+
+                IdMapping mapping = CloneEntities(src, srcTr, tr, srcLayout.BlockTableRecordId, dstBtr);
+                AdjustClonedViewports(tr, mapping, factor, delta, entry.IncludeModelSpace);
+
+                ObjectId dstLayoutId;
+                if (createdLayouts.TryGetValue(srcLayout.Name, out dstLayoutId) && !dstLayoutId.IsNull)
+                {
+                    Layout targetLayout = tr.GetObject(dstLayoutId, OpenMode.ForWrite) as Layout;
+                    if (targetLayout != null) CopyPageSetup(srcLayout.Layout, targetLayout);
+                }
+                if (i == 0)
+                {
+                    outcome.LayoutCreated = true;
+                    string assigned;
+                    if (createdLayouts.TryGetValue(srcLayout.Name, out dstLayoutId))
+                    {
+                        Layout l = tr.GetObject(dstLayoutId, OpenMode.ForRead) as Layout;
+                        assigned = l == null ? entry.LayoutName : l.LayoutName;
+                        outcome.LayoutName = assigned;
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- cloning helpers
+
+        private void CloneStylesAndTables(Database src, Transaction srcTr, Transaction tr)
+        {
+            CloneMissingRecords(src, srcTr, tr, src.LayerTableId, _target.LayerTableId);
+            CloneMissingRecords(src, srcTr, tr, src.LinetypeTableId, _target.LinetypeTableId);
+            CloneMissingRecords(src, srcTr, tr, src.TextStyleTableId, _target.TextStyleTableId);
+            CloneMissingRecords(src, srcTr, tr, src.DimStyleTableId, _target.DimStyleTableId);
+        }
+
+        private void CloneMissingRecords(Database src, Transaction srcTr, Transaction tr, ObjectId srcTableId, ObjectId dstTableId)
+        {
+            try
+            {
+                SymbolTable srcTable = srcTr.GetObject(srcTableId, OpenMode.ForRead) as SymbolTable;
+                SymbolTable dst = tr.GetObject(dstTableId, OpenMode.ForRead) as SymbolTable;
+                if (srcTable == null || dst == null) return;
+
+                List<ObjectId> toClone = new List<ObjectId>();
+                foreach (ObjectId id in srcTable)
+                {
+                    try
+                    {
+                        SymbolTableRecord record = srcTr.GetObject(id, OpenMode.ForRead) as SymbolTableRecord;
+                        if (record == null) continue;
+                        if (!dst.Has(record.Name)) toClone.Add(id);
+                    }
+                    catch { }
+                }
+                if (toClone.Count == 0) return;
+                ObjectIdCollection ids = new ObjectIdCollection();
+                for (int i = 0; i < toClone.Count; i++) ids.Add(toClone[i]);
+                IdMapping mapping = new IdMapping();
+                _target.WblockCloneObjects(ids, dstTableId, mapping, DuplicateRecordCloning.Ignore, true);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("DwgMerger: table clone step failed (continuing): " + ex.Message);
+            }
+        }
+
+        private void CloneBlockDefinitions(Database src, Transaction srcTr, Transaction tr)
+        {
+            try
+            {
+                BlockTable srcTable = srcTr.GetObject(src.BlockTableId, OpenMode.ForRead) as BlockTable;
+                if (srcTable == null) return;
+                ObjectIdCollection ids = new ObjectIdCollection();
+                foreach (ObjectId id in srcTable)
+                {
+                    try
+                    {
+                        BlockTableRecord btr = srcTr.GetObject(id, OpenMode.ForRead) as BlockTableRecord;
+                        if (btr == null) continue;
+                        string name = btr.Name ?? string.Empty;
+                        if (IsModelOrPaperBlock(name)) continue;
+                        ids.Add(id);
+                    }
+                    catch { }
+                }
+                if (ids.Count == 0) return;
+                IdMapping mapping = new IdMapping();
+                // MangleName: a clashing block from a later sheet is renamed, never
+                // substituted for the definition earlier tiles already reference.
+                _target.WblockCloneObjects(ids, _target.BlockTableId, mapping, DuplicateRecordCloning.MangleName, true);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("DwgMerger: block definition clone failed (continuing): " + ex.Message);
+            }
+        }
+
+        private IdMapping CloneEntities(Database src, Transaction srcTr, Transaction tr, ObjectId srcBtrId, ObjectId dstBtrId)
+        {
+            IdMapping mapping = new IdMapping();
+            if (srcBtrId.IsNull || dstBtrId.IsNull) return mapping;
+            BlockTableRecord srcBtr = srcTr.GetObject(srcBtrId, OpenMode.ForRead) as BlockTableRecord;
+            if (srcBtr == null) return mapping;
+            ObjectIdCollection ids = new ObjectIdCollection();
+            foreach (ObjectId id in srcBtr) ids.Add(id);
+            if (ids.Count == 0) return mapping;
+            _target.WblockCloneObjects(ids, dstBtrId, mapping, DuplicateRecordCloning.Ignore, true);
+            return mapping;
+        }
+
+        private int TransformClonedEntities(Transaction tr, IdMapping mapping, ObjectId srcBtrId, double factor, Vector3d delta, SheetMergeOutcome outcome)
+        {
+            int transformed = 0;
+            int failures = 0;
+            try
+            {
+                // Transform only clones that now live directly in Model Space. Entities
+                // inside cloned block *definitions* live in their own block records and
+                // must never be moved — the ownership check guarantees that.
+                List<ObjectId> srcIds = new List<ObjectId>();
+                foreach (DictionaryEntry entry in mapping)
+                {
+                    srcIds.Add((ObjectId)entry.Key);
+                }
+                for (int i = 0; i < srcIds.Count; i++)
+                {
+                    ObjectId newId;
+                    try { newId = mapping[srcIds[i]]; } catch { continue; }
+                    if (newId.IsNull) continue;
+                    try
+                    {
+                        Entity entity = tr.GetObject(newId, OpenMode.ForWrite) as Entity;
+                        if (entity == null) continue;
+                        if (!IsInModelSpace(tr, entity)) { continue; }
+                        ApplyTileTransform(entity, factor, delta);
+                        transformed++;
+                    }
+                    catch { failures++; }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("DwgMerger: entity transform step had trouble: " + ex.Message);
+            }
+            if (failures > 0 && outcome != null)
+            {
+                outcome.Warnings.Add(failures + " object(s) could not be moved into their tile automatically; check this sheet's position in AutoCAD.");
+            }
+            return transformed;
+        }
+
+        private bool IsInModelSpace(Transaction tr, Entity entity)
+        {
+            try
+            {
+                ObjectId modelId = ModelSpaceId(tr);
+                return !modelId.IsNull && entity.OwnerId == modelId;
+            }
+            catch { return true; }
+        }
+
+        private int TransformBlockRecordEntities(Transaction tr, ObjectId btrId, double factor, Vector3d delta)
+        {
+            int count = 0;
+            if (btrId.IsNull) return 0;
+            BlockTableRecord btr = tr.GetObject(btrId, OpenMode.ForRead) as BlockTableRecord;
+            if (btr == null) return 0;
+            List<ObjectId> ids = new List<ObjectId>();
+            foreach (ObjectId id in btr) ids.Add(id);
+            for (int i = 0; i < ids.Count; i++)
+            {
+                try
+                {
+                    Entity entity = tr.GetObject(ids[i], OpenMode.ForWrite) as Entity;
+                    if (entity == null) continue;
+                    ApplyTileTransform(entity, factor, delta);
+                    count++;
+                }
+                catch { }
+            }
+            return count;
+        }
+
+        private static void ApplyTileTransform(Entity entity, double factor, Vector3d delta)
+        {
+            if (factor != 1.0 && factor > 0)
+            {
+                entity.TransformBy(Matrix3d.Scaling(factor, Point3d.Origin));
+            }
+            if (delta.X != 0 || delta.Y != 0 || delta.Z != 0)
+            {
+                entity.TransformBy(Matrix3d.Displacement(delta));
+            }
+        }
+
+        private static Vector3d TileDelta(ExtentInfo extents, TilePlacement placement, double factor)
+        {
+            double dx = placement.X - extents.MinX * factor;
+            double dy = placement.Y - extents.MinY * factor;
+            double dz = 0 - extents.MinZ * factor;
+            return new Vector3d(dx, dy, dz);
+        }
+
+        // ---------------------------------------------------------------- layouts
+
+        private class LayoutInfo
+        {
+            public string Name;
+            public ObjectId LayoutId;
+            public ObjectId BlockTableRecordId;
+            public Layout Layout;
+        }
+
+        private List<LayoutInfo> GetLayouts(Database db, Transaction tr)
+        {
+            List<LayoutInfo> result = new List<LayoutInfo>();
+            try
+            {
+                DBDictionary nod = tr.GetObject(db.NamedObjectsDictionaryId, OpenMode.ForRead) as DBDictionary;
+                if (nod == null) return result;
+                ObjectId layoutsDictId;
+                try { layoutsDictId = nod.GetAt("ACDB_LAYOUT"); }
+                catch { return result; }
+                if (layoutsDictId.IsNull) return result;
+                DBDictionary layouts = tr.GetObject(layoutsDictId, OpenMode.ForRead) as DBDictionary;
+                if (layouts == null) return result;
+                foreach (DictionaryEntry entry in layouts)
+                {
+                    try
+                    {
+                        ObjectId layoutId = (ObjectId)entry.Value;
+                        Layout layout = tr.GetObject(layoutId, OpenMode.ForRead) as Layout;
+                        if (layout == null) continue;
+                        if (string.Equals(layout.LayoutName, "Model", StringComparison.OrdinalIgnoreCase)) continue;
+                        LayoutInfo info = new LayoutInfo();
+                        info.Name = layout.LayoutName;
+                        info.LayoutId = layoutId;
+                        info.BlockTableRecordId = layout.BlockTableRecordId;
+                        info.Layout = layout;
+                        result.Add(info);
+                    }
+                    catch { }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("DwgMerger: layout enumeration failed: " + ex.Message);
+            }
+            result.Sort(delegate (LayoutInfo a, LayoutInfo b) { return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase); });
+            return result;
+        }
+
+        private ObjectId CreateLayout(string name)
+        {
+            try
+            {
+                LayoutManager.Current.AddLayout(name);
+                return LayoutManager.Current.GetLayoutId(name);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("DwgMerger: creating layout '" + name + "' failed: " + ex.Message);
+                return ObjectId.Null;
+            }
+        }
+
+        private static void CopyPageSetup(Layout srcLayout, Layout dstLayout)
+        {
+            // Each property is copied in its own guard: page-setup fields differ between
+            // AutoCAD versions and media names, and one rejected value must not lose the rest.
+            TrySet(delegate { dstLayout.TabOrder = srcLayout.TabOrder; });
+            TrySet(delegate { if (!string.IsNullOrEmpty(srcLayout.CanonicalMediaName)) dstLayout.CanonicalMediaName = srcLayout.CanonicalMediaName; });
+            TrySet(delegate { if (!string.IsNullOrEmpty(srcLayout.PaperSize)) dstLayout.PaperSize = srcLayout.PaperSize; });
+            TrySet(delegate { dstLayout.PaperUnits = srcLayout.PaperUnits; });
+            TrySet(delegate { dstLayout.PlotArea = srcLayout.PlotArea; });
+            TrySet(delegate { dstLayout.PlotCentered = srcLayout.PlotCentered; });
+            TrySet(delegate { dstLayout.PlotRotation = srcLayout.PlotRotation; });
+            TrySet(delegate { if (!string.IsNullOrEmpty(srcLayout.PlotStyleTable)) dstLayout.PlotStyleTable = srcLayout.PlotStyleTable; });
+            TrySet(delegate { dstLayout.PlotType = srcLayout.PlotType; });
+            TrySet(delegate { dstLayout.ScaleToFit = srcLayout.ScaleToFit; });
+            TrySet(delegate { dstLayout.PlotOrigin = srcLayout.PlotOrigin; });
+            TrySet(delegate { dstLayout.PlotWindowArea = srcLayout.PlotWindowArea; });
+        }
+
+        private static void TrySet(Action action)
+        {
+            try { action(); } catch { }
+        }
+
+        private void AdjustLayoutViewports(Transaction tr, SheetManifestEntry entry, double factor, Vector3d delta)
+        {
+            try
+            {
+                SheetInventory inventory;
+                if (!_inventories.TryGetValue(entry.Index, out inventory) || inventory == null || inventory.LayoutNames.Count == 0) return;
+                ObjectId layoutId = LayoutManager.Current.GetLayoutId(inventory.LayoutNames[0]);
+                if (layoutId.IsNull) return;
+                Layout layout = tr.GetObject(layoutId, OpenMode.ForRead) as Layout;
+                if (layout == null) return;
+                AdjustViewportsInBlock(tr, layout.BlockTableRecordId, factor, delta, entry.IncludeModelSpace);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("DwgMerger: host layout viewport adjustment skipped: " + ex.Message);
+            }
+        }
+
+        private void AdjustClonedViewports(Transaction tr, IdMapping mapping, double factor, Vector3d delta, bool includeModel)
+        {
+            try
+            {
+                foreach (DictionaryEntry entry in mapping)
+                {
+                    ObjectId newId = (ObjectId)entry.Value;
+                    if (newId.IsNull) continue;
+                    try
+                    {
+                        Viewport viewport = tr.GetObject(newId, OpenMode.ForWrite) as Viewport;
+                        if (viewport == null) continue;
+                        AdjustViewport(viewport, factor, delta, includeModel);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        private void AdjustViewportsInBlock(Transaction tr, ObjectId btrId, double factor, Vector3d delta, bool includeModel)
+        {
+            if (btrId.IsNull) return;
+            BlockTableRecord btr = tr.GetObject(btrId, OpenMode.ForRead) as BlockTableRecord;
+            if (btr == null) return;
+            List<ObjectId> ids = new List<ObjectId>();
+            foreach (ObjectId id in btr) ids.Add(id);
+            for (int i = 0; i < ids.Count; i++)
+            {
+                try
+                {
+                    Viewport viewport = tr.GetObject(ids[i], OpenMode.ForWrite) as Viewport;
+                    if (viewport == null) continue;
+                    AdjustViewport(viewport, factor, delta, includeModel);
+                }
+                catch { }
+            }
+        }
+
+        private static void AdjustViewport(Viewport viewport, double factor, Vector3d delta, bool includeModel)
+        {
+            // A layout viewport shows model space; when its sheet tile moved (and possibly
+            // scaled), the view must follow so the layout still shows its own drawing.
+            if (includeModel)
+            {
+                TrySet(delegate { viewport.ViewCenter = viewport.ViewCenter + delta; });
+                if (factor != 1.0 && factor > 0)
+                {
+                    TrySet(delegate { viewport.ViewHeight = viewport.ViewHeight * factor; });
+                    TrySet(delegate { viewport.ViewWidth = viewport.ViewWidth * factor; });
+                }
+            }
+        }
+
+        private void CleanupTargetLayouts()
+        {
+            try
+            {
+                List<LayoutInfo> layouts;
+                using (Transaction tr = _target.StartTransaction())
+                {
+                    layouts = GetLayouts(_target, tr);
+                    tr.Commit();
+                }
+                for (int i = 0; i < layouts.Count; i++)
+                {
+                    string name = layouts[i].Name;
+                    if (!NameRules.ContainsIgnoreCase(_assignedLayoutNames, name))
+                    {
+                        DeleteLayout(name);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("DwgMerger: layout cleanup had trouble (non-fatal): " + ex.Message);
+            }
+        }
+
+        private void DeleteAllNonModelLayouts()
+        {
+            List<string> names = SafeLayoutNames();
+            for (int i = 0; i < names.Count; i++)
+            {
+                if (!string.Equals(names[i], "Model", StringComparison.OrdinalIgnoreCase))
+                {
+                    DeleteLayout(names[i]);
+                }
+            }
+        }
+
+        private void DeleteLayout(string name)
+        {
+            try
+            {
+                try
+                {
+                    if (string.Equals(LayoutManager.Current.CurrentLayout, name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        LayoutManager.Current.CurrentLayout = "Model";
+                    }
+                }
+                catch { }
+                LayoutManager.Current.DeleteLayout(name);
+                _assignedLayoutNames.Remove(name);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("DwgMerger: could not delete layout '" + name + "' (non-fatal): " + ex.Message);
+            }
+        }
+
+        private List<string> SafeLayoutNames()
+        {
+            List<string> names = new List<string>();
+            try
+            {
+                string[] list = LayoutManager.Current.GetLayoutList();
+                if (list != null) names.AddRange(list);
+            }
+            catch { }
+            return names;
+        }
+
+        private void DeleteAllModelSpaceEntities()
+        {
+            try
+            {
+                using (Transaction tr = _target.StartTransaction())
+                {
+                    ObjectId modelId = ModelSpaceId(tr);
+                    if (modelId.IsNull) { tr.Commit(); return; }
+                    BlockTableRecord btr = tr.GetObject(modelId, OpenMode.ForRead) as BlockTableRecord;
+                    if (btr == null) { tr.Commit(); return; }
+                    List<ObjectId> ids = new List<ObjectId>();
+                    foreach (ObjectId id in btr) ids.Add(id);
+                    for (int i = 0; i < ids.Count; i++)
+                    {
+                        try
+                        {
+                            Entity entity = tr.GetObject(ids[i], OpenMode.ForWrite) as Entity;
+                            if (entity != null) entity.Erase();
+                        }
+                        catch { }
+                    }
+                    tr.Commit();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("DwgMerger: clearing model space failed (non-fatal): " + ex.Message);
+            }
+        }
+
+        // ---------------------------------------------------------------- verify + save
+
+        private void CopyImagesAndCheckFonts()
+        {
+            string outputFolder = string.IsNullOrEmpty(_manifest.OutputPath) ? string.Empty : (Path.GetDirectoryName(_manifest.OutputPath) ?? string.Empty);
+            string fontsDir = FindFontsDirectory();
+
+            for (int i = 0; i < _manifest.Sheets.Count; i++)
+            {
+                SheetManifestEntry entry = _manifest.Sheets[i];
+                if (entry == null) continue;
+                SheetMergeOutcome outcome = OutcomeFor(entry);
+                SheetInventory inventory;
+                if (!_inventories.TryGetValue(entry.Index, out inventory) || inventory == null) continue;
+
+                for (int f = 0; f < inventory.Fonts.Count; f++)
+                {
+                    string font = inventory.Fonts[f];
+                    if (!FontExists(font, fontsDir)) outcome.MissingFonts.Add(font);
+                }
+
+                for (int im = 0; im < inventory.ImagePaths.Count; im++)
+                {
+                    string imagePath = inventory.ImagePaths[im];
+                    if (string.IsNullOrEmpty(imagePath)) continue;
+                    string fileName = Path.GetFileName(imagePath);
+                    string beside = string.IsNullOrEmpty(outputFolder) ? null : Path.Combine(outputFolder, fileName);
+                    try
+                    {
+                        if (!File.Exists(imagePath))
+                        {
+                            if (!outcome.MissingImages.Contains(imagePath)) outcome.MissingImages.Add(imagePath);
+                        }
+                        else if (!string.IsNullOrEmpty(beside) && !string.Equals(Path.GetDirectoryName(Path.GetFullPath(imagePath)), Path.GetFullPath(outputFolder), StringComparison.OrdinalIgnoreCase))
+                        {
+                            string dest = beside;
+                            int suffix = 2;
+                            while (File.Exists(dest))
+                            {
+                                dest = Path.Combine(outputFolder, Path.GetFileNameWithoutExtension(fileName) + " (" + suffix + ")" + Path.GetExtension(fileName));
+                                suffix++;
+                            }
+                            File.Copy(imagePath, dest, false);
+                            outcome.CopiedImages.Add(Path.GetFileName(dest));
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warn("DwgMerger: image copy failed for '" + imagePath + "': " + ex.Message);
+                        if (!outcome.MissingImages.Contains(imagePath)) outcome.MissingImages.Add(imagePath);
+                    }
+                }
+            }
+        }
+
+        private string FindFontsDirectory()
+        {
+            try
+            {
+                object prefix = Application.GetSystemVariable("ACADPREFIX");
+                if (prefix != null)
+                {
+                    string dir = Path.Combine(prefix.ToString(), "Fonts");
+                    if (Directory.Exists(dir)) return dir;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private bool FontExists(string font, string fontsDir)
+        {
+            if (string.IsNullOrEmpty(font)) return true;
+            try
+            {
+                string candidate = Path.GetFileName(font);
+                if (!string.IsNullOrEmpty(fontsDir) && File.Exists(Path.Combine(fontsDir, candidate))) return true;
+                string windowsFonts = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+                if (!string.IsNullOrEmpty(windowsFonts) && File.Exists(Path.Combine(windowsFonts, candidate))) return true;
+                // SHX fonts without an extension may still resolve through AutoCAD's search path.
+                if (candidate.IndexOf('.') < 0) return true;
+            }
+            catch { }
+            return false;
+        }
+
+        private void VerifyLayersAndAudit()
+        {
+            // Layer check: final layer list must equal the union of the exported sheets'
+            // layers — nothing added by the merger, nothing lost.
+            HashSet<string> expected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<int, SheetInventory> pair in _inventories)
+            {
+                for (int i = 0; i < pair.Value.Layers.Count; i++) expected.Add(pair.Value.Layers[i]);
+            }
+
+            List<string> finalLayers = new List<string>();
+            try
+            {
+                using (Transaction tr = _target.StartTransaction())
+                {
+                    LayerTable table = tr.GetObject(_target.LayerTableId, OpenMode.ForRead) as LayerTable;
+                    if (table != null)
+                    {
+                        foreach (ObjectId id in table)
+                        {
+                            LayerTableRecord record = tr.GetObject(id, OpenMode.ForRead) as LayerTableRecord;
+                            if (record != null && !string.IsNullOrEmpty(record.Name)) finalLayers.Add(record.Name);
+                        }
+                    }
+                    tr.Commit();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("DwgMerger: layer inventory failed: " + ex.Message);
+            }
+            _result.FinalLayers = finalLayers;
+
+            List<string> missing = new List<string>();
+            foreach (string layer in expected)
+            {
+                if (!NameRules.ContainsIgnoreCase(new HashSet<string>(finalLayers, StringComparer.OrdinalIgnoreCase), layer)) missing.Add(layer);
+            }
+            List<string> extra = new List<string>();
+            HashSet<string> finalSet = new HashSet<string>(finalLayers, StringComparer.OrdinalIgnoreCase);
+            foreach (string layer in finalLayers)
+            {
+                if (!expected.Contains(layer)) extra.Add(layer);
+            }
+
+            _result.LayerCheckPassed = missing.Count == 0 && extra.Count == 0;
+            if (!_result.LayerCheckPassed)
+            {
+                if (missing.Count > 0) _result.Warnings.Add("Layer check: expected layer(s) missing from the merged file: " + string.Join(", ", missing.ToArray()));
+                if (extra.Count > 0) _result.Warnings.Add("Layer check: unexpected layer(s) in the merged file (these came from the host sheet): " + string.Join(", ", extra.ToArray()));
+            }
+
+            // Bind any external references that slipped through, so none remain.
+            if (_sawXref)
+            {
+                try
+                {
+                    _target.BindXrefs(true, string.Empty);
+                    _result.Warnings.Add("External references found in exported sheets were bound into the merged file.");
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn("DwgMerger: BindXrefs failed (non-fatal): " + ex.Message);
+                    _result.Warnings.Add("External references could not be bound automatically (" + ex.Message + "); check the merged DWG for unresolved references.");
+                }
+            }
+
+            try
+            {
+                _target.Audit();
+                _result.AuditPassed = true;
+                _result.AuditErrorCount = 0;
+            }
+            catch (Exception ex)
+            {
+                _result.AuditPassed = false;
+                _result.AuditErrorCount = 1;
+                _result.Warnings.Add("AutoCAD audit reported a problem: " + ex.Message);
+                Log.Warn("DwgMerger: audit reported an issue: " + ex.Message);
+            }
+        }
+
+        private void SaveOutput()
+        {
+            DwgVersion version = DwgVersion.Ac2018;
+            try
+            {
+                version = (DwgVersion)Enum.Parse(typeof(DwgVersion), _manifest.OutputDwgVersion ?? "Ac2018", true);
+            }
+            catch
+            {
+                version = DwgVersion.Ac2018;
+            }
+
+            string outputFolder = Path.GetDirectoryName(_manifest.OutputPath);
+            if (!string.IsNullOrEmpty(outputFolder)) Directory.CreateDirectory(outputFolder);
+            _target.SaveAs(_manifest.OutputPath, version);
+
+            try
+            {
+                FileInfo info = new FileInfo(_manifest.OutputPath);
+                _result.OutputFileSizeBytes = info.Length;
+            }
+            catch { }
+
+            try
+            {
+                List<string> names = SafeLayoutNames();
+                int count = 0;
+                for (int i = 0; i < names.Count; i++)
+                {
+                    if (!string.Equals(names[i], "Model", StringComparison.OrdinalIgnoreCase)) count++;
+                }
+                _result.LayoutCount = count;
+            }
+            catch { }
+        }
+
+        private void FinishResult()
+        {
+            _result.Sheets = new List<SheetMergeOutcome>();
+            int merged = 0;
+            for (int i = 0; i < _manifest.Sheets.Count; i++)
+            {
+                SheetManifestEntry entry = _manifest.Sheets[i];
+                SheetMergeOutcome outcome = OutcomeFor(entry);
+                _result.Sheets.Add(outcome);
+                if (outcome.Merged) merged++;
+                if (!string.IsNullOrEmpty(outcome.Error))
+                {
+                    _result.Warnings.Add(entry.SheetNumber + ": " + outcome.Error);
+                }
+            }
+            if (merged == 0)
+            {
+                _result.Success = false;
+                if (string.IsNullOrEmpty(_result.Message)) _result.Message = "No sheets were merged.";
+            }
+            else
+            {
+                _result.Success = true;
+                _result.Message = merged + " sheet(s) merged into '" + _manifest.OutputPath + "'.";
+            }
+            if (_result.Warnings.Count > 0 && string.IsNullOrEmpty(_result.Message)) _result.Message = "Merged with warnings.";
+        }
+
+        // ---------------------------------------------------------------- inventory
+
+        private SheetInventory CollectInventory(Database db)
+        {
+            SheetInventory inventory = new SheetInventory();
+            using (Transaction tr = db.StartTransaction())
+            {
+                try
+                {
+                    LayerTable layers = tr.GetObject(db.LayerTableId, OpenMode.ForRead) as LayerTable;
+                    if (layers != null)
+                    {
+                        foreach (ObjectId id in layers)
+                        {
+                            LayerTableRecord record = tr.GetObject(id, OpenMode.ForRead) as LayerTableRecord;
+                            if (record != null && !string.IsNullOrEmpty(record.Name)) inventory.Layers.Add(record.Name);
+                        }
+                    }
+                }
+                catch { }
+
+                try
+                {
+                    TextStyleTable styles = tr.GetObject(db.TextStyleTableId, OpenMode.ForRead) as TextStyleTable;
+                    if (styles != null)
+                    {
+                        foreach (ObjectId id in styles)
+                        {
+                            TextStyleTableRecord record = tr.GetObject(id, OpenMode.ForRead) as TextStyleTableRecord;
+                            if (record == null) continue;
+                            AddDistinct(inventory.Fonts, record.FileName);
+                            AddDistinct(inventory.Fonts, record.BigFontFileName);
+                        }
+                    }
+                }
+                catch { }
+
+                try
+                {
+                    BlockTable blocks = tr.GetObject(db.BlockTableId, OpenMode.ForRead) as BlockTable;
+                    if (blocks != null)
+                    {
+                        foreach (ObjectId id in blocks)
+                        {
+                            BlockTableRecord btr = tr.GetObject(id, OpenMode.ForRead) as BlockTableRecord;
+                            if (btr != null && btr.IsXref && !string.IsNullOrEmpty(btr.Name)) inventory.XrefBlocks.Add(btr.Name);
+                        }
+                    }
+                }
+                catch { }
+
+                List<LayoutInfo> layouts = GetLayouts(db, tr);
+                for (int i = 0; i < layouts.Count; i++) inventory.LayoutNames.Add(layouts[i].Name);
+
+                // Model extents + raster image inventory.
+                try
+                {
+                    ObjectId modelId = ModelSpaceId(tr, db);
+                    BlockTableRecord model = tr.GetObject(modelId, OpenMode.ForRead) as BlockTableRecord;
+                    if (model != null)
+                    {
+                        foreach (ObjectId id in model)
+                        {
+                            Entity entity = null;
+                            try { entity = tr.GetObject(id, OpenMode.ForRead) as Entity; } catch { }
+                            if (entity == null) continue;
+                            inventory.ModelExtents.EntityCount++;
+                            try
+                            {
+                                Extents3d ext = entity.GeometricExtents;
+                                inventory.ModelExtents.Add(ext.MinPoint.X, ext.MinPoint.Y, ext.MinPoint.Z);
+                                inventory.ModelExtents.Add(ext.MaxPoint.X, ext.MaxPoint.Y, ext.MaxPoint.Z);
+                            }
+                            catch { }
+                            RasterImage raster = entity as RasterImage;
+                            if (raster != null)
+                            {
+                                try
+                                {
+                                    RasterImageDef def = tr.GetObject(raster.RasterImageDefId, OpenMode.ForRead) as RasterImageDef;
+                                    if (def != null) AddDistinct(inventory.ImagePaths, def.SourceFileName);
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn("DwgMerger: model inventory failed (non-fatal): " + ex.Message);
+                }
+
+                tr.Commit();
+            }
+            return inventory;
+        }
+
+        private static void AddDistinct(List<string> list, string value)
+        {
+            if (string.IsNullOrEmpty(value)) return;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (string.Equals(list[i], value, StringComparison.OrdinalIgnoreCase)) return;
+            }
+            list.Add(value);
+        }
+
+        // ---------------------------------------------------------------- small helpers
+
+        private SheetMergeOutcome OutcomeFor(SheetManifestEntry entry)
+        {
+            if (entry == null) return new SheetMergeOutcome();
+            SheetMergeOutcome outcome;
+            if (!_outcomes.TryGetValue(entry.Index, out outcome) || outcome == null)
+            {
+                outcome = new SheetMergeOutcome();
+                outcome.SheetNumber = entry.SheetNumber;
+                outcome.LayoutName = entry.LayoutName;
+                _outcomes[entry.Index] = outcome;
+            }
+            if (entry.Warnings != null)
+            {
+                for (int i = 0; i < entry.Warnings.Count; i++)
+                {
+                    if (!outcome.Warnings.Contains(entry.Warnings[i])) outcome.Warnings.Add(entry.Warnings[i]);
+                }
+                entry.Warnings.Clear();
+            }
+            return outcome;
+        }
+
+        private SheetManifestEntry EntryByIndex(int index)
+        {
+            for (int i = 0; i < _manifest.Sheets.Count; i++)
+            {
+                if (_manifest.Sheets[i] != null && _manifest.Sheets[i].Index == index) return _manifest.Sheets[i];
+            }
+            return null;
+        }
+
+        private static Database OpenReadOnly(string path)
+        {
+            Database db = new Database(false, true);
+            db.ReadDwgFile(path, FileShare.Read, false, string.Empty);
+            return db;
+        }
+
+        private ObjectId ModelSpaceId(Transaction tr)
+        {
+            return ModelSpaceId(tr, _target);
+        }
+
+        private static ObjectId ModelSpaceId(Transaction tr, Database db)
+        {
+            try
+            {
+                BlockTable table = tr.GetObject(db.BlockTableId, OpenMode.ForRead) as BlockTable;
+                if (table == null) return ObjectId.Null;
+                return table["*Model_Space"];
+            }
+            catch { return ObjectId.Null; }
+        }
+
+        private static bool IsModelOrPaperBlock(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return true;
+            if (string.Equals(name, "*Model_Space", StringComparison.OrdinalIgnoreCase)) return true;
+            if (name.StartsWith("*Paper_Space", StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+    }
+}

@@ -1,0 +1,69 @@
+﻿Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SheetMerge.Core", "src\SheetMerge.Core\SheetMerge.Core.csproj", "{4FA1E93B-FA1E-4EF6-BC63-5576AF3A4814}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SheetMerge.Revit2023", "src\SheetMerge.Revit2023\SheetMerge.Revit2023.csproj", "{57B33114-3985-4BB3-B6C8-2ACFDFF145CB}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SheetMerge.Revit2024", "src\SheetMerge.Revit2024\SheetMerge.Revit2024.csproj", "{B9B9863E-5607-465A-B79B-9933964FC18B}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SheetMerge.Revit2025", "src\SheetMerge.Revit2025\SheetMerge.Revit2025.csproj", "{D9A75445-3F51-4B5C-B1CA-E8323DF7BC20}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SheetMerge.Revit2026", "src\SheetMerge.Revit2026\SheetMerge.Revit2026.csproj", "{5BD3B2DF-5EB5-4A8A-AA85-3D65249DA1AB}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SheetMerge.Revit2027", "src\SheetMerge.Revit2027\SheetMerge.Revit2027.csproj", "{6806DF30-D75D-4765-854A-F80BADE59A45}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SheetMerge.AutoCAD2023", "src\SheetMerge.AutoCAD2023\SheetMerge.AutoCAD2023.csproj", "{46EF978D-DA77-4094-B695-090C43761FB9}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SheetMerge.AutoCAD2025", "src\SheetMerge.AutoCAD2025\SheetMerge.AutoCAD2025.csproj", "{28E7D920-6AAD-4F0B-83F2-4D9D23F78138}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SheetMerge.Core.Tests", "tests\SheetMerge.Core.Tests\SheetMerge.Core.Tests.csproj", "{8753C23D-FB7B-4C09-931E-D628B7E26A59}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{4FA1E93B-FA1E-4EF6-BC63-5576AF3A4814}.Debug|x64.ActiveCfg = Debug|x64
+		{4FA1E93B-FA1E-4EF6-BC63-5576AF3A4814}.Debug|x64.Build.0 = Debug|x64
+		{4FA1E93B-FA1E-4EF6-BC63-5576AF3A4814}.Release|x64.ActiveCfg = Release|x64
+		{4FA1E93B-FA1E-4EF6-BC63-5576AF3A4814}.Release|x64.Build.0 = Release|x64
+		{57B33114-3985-4BB3-B6C8-2ACFDFF145CB}.Debug|x64.ActiveCfg = Debug|x64
+		{57B33114-3985-4BB3-B6C8-2ACFDFF145CB}.Debug|x64.Build.0 = Debug|x64
+		{57B33114-3985-4BB3-B6C8-2ACFDFF145CB}.Release|x64.ActiveCfg = Release|x64
+		{57B33114-3985-4BB3-B6C8-2ACFDFF145CB}.Release|x64.Build.0 = Release|x64
+		{B9B9863E-5607-465A-B79B-9933964FC18B}.Debug|x64.ActiveCfg = Debug|x64
+		{B9B9863E-5607-465A-B79B-9933964FC18B}.Debug|x64.Build.0 = Debug|x64
+		{B9B9863E-5607-465A-B79B-9933964FC18B}.Release|x64.ActiveCfg = Release|x64
+		{B9B9863E-5607-465A-B79B-9933964FC18B}.Release|x64.Build.0 = Release|x64
+		{D9A75445-3F51-4B5C-B1CA-E8323DF7BC20}.Debug|x64.ActiveCfg = Debug|x64
+		{D9A75445-3F51-4B5C-B1CA-E8323DF7BC20}.Debug|x64.Build.0 = Debug|x64
+		{D9A75445-3F51-4B5C-B1CA-E8323DF7BC20}.Release|x64.ActiveCfg = Release|x64
+		{D9A75445-3F51-4B5C-B1CA-E8323DF7BC20}.Release|x64.Build.0 = Release|x64
+		{5BD3B2DF-5EB5-4A8A-AA85-3D65249DA1AB}.Debug|x64.ActiveCfg = Debug|x64
+		{5BD3B2DF-5EB5-4A8A-AA85-3D65249DA1AB}.Debug|x64.Build.0 = Debug|x64
+		{5BD3B2DF-5EB5-4A8A-AA85-3D65249DA1AB}.Release|x64.ActiveCfg = Release|x64
+		{5BD3B2DF-5EB5-4A8A-AA85-3D65249DA1AB}.Release|x64.Build.0 = Release|x64
+		{6806DF30-D75D-4765-854A-F80BADE59A45}.Debug|x64.ActiveCfg = Debug|x64
+		{6806DF30-D75D-4765-854A-F80BADE59A45}.Debug|x64.Build.0 = Debug|x64
+		{6806DF30-D75D-4765-854A-F80BADE59A45}.Release|x64.ActiveCfg = Release|x64
+		{6806DF30-D75D-4765-854A-F80BADE59A45}.Release|x64.Build.0 = Release|x64
+		{46EF978D-DA77-4094-B695-090C43761FB9}.Debug|x64.ActiveCfg = Debug|x64
+		{46EF978D-DA77-4094-B695-090C43761FB9}.Debug|x64.Build.0 = Debug|x64
+		{46EF978D-DA77-4094-B695-090C43761FB9}.Release|x64.ActiveCfg = Release|x64
+		{46EF978D-DA77-4094-B695-090C43761FB9}.Release|x64.Build.0 = Release|x64
+		{28E7D920-6AAD-4F0B-83F2-4D9D23F78138}.Debug|x64.ActiveCfg = Debug|x64
+		{28E7D920-6AAD-4F0B-83F2-4D9D23F78138}.Debug|x64.Build.0 = Debug|x64
+		{28E7D920-6AAD-4F0B-83F2-4D9D23F78138}.Release|x64.ActiveCfg = Release|x64
+		{28E7D920-6AAD-4F0B-83F2-4D9D23F78138}.Release|x64.Build.0 = Release|x64
+		{8753C23D-FB7B-4C09-931E-D628B7E26A59}.Debug|x64.ActiveCfg = Debug|x64
+		{8753C23D-FB7B-4C09-931E-D628B7E26A59}.Debug|x64.Build.0 = Debug|x64
+		{8753C23D-FB7B-4C09-931E-D628B7E26A59}.Release|x64.ActiveCfg = Release|x64
+		{8753C23D-FB7B-4C09-931E-D628B7E26A59}.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal

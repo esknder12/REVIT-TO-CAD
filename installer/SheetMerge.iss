@@ -1,0 +1,128 @@
+; SheetMerge installer (Inno Setup 6)
+; Build the payloads first with tools\build.ps1 (dist\Revit<Year>\...),
+; then open this script in Inno Setup Compiler and compile.
+; The installer only installs editions for Revit versions detected on the PC.
+
+#define MyAppName "SheetMerge"
+#define MyAppVersion "1.0.0"
+#define MyAppPublisher "SheetMerge"
+
+[Setup]
+AppId={{52A5412E-8BE3-4691-8FDE-9BBDE39730BF}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+AppPublisherURL=https://github.com/esknder12/REVIT-TO-CAD
+DefaultDirName={userappdata}\SheetMerge
+DisableDirPage=yes
+DefaultGroupName=SheetMerge
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+OutputDir=..\dist\installer
+OutputBaseFilename=SheetMerge-Setup-{#MyAppVersion}
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Code]
+function RevitInstalled(Year: string): Boolean;
+var Dir: string;
+begin
+  Dir := ExpandConstant('{pf}') + '\Autodesk\Revit ' + Year;
+  if DirExists(Dir + '\Revit.exe') then
+    Result := True
+  else
+    Result := DirExists(Dir);
+end;
+
+function WriteAddin(Year: string; AssemblyPath: string): Boolean;
+var
+  Path, Content: string;
+begin
+  Path := ExpandConstant('{userappdata}') + '\Autodesk\Revit\Addins\' + Year + '\SheetMerge.addin';
+  ForceDirectories(ExtractFileDir(Path));
+  Content :=
+    '<?xml version="1.0" encoding="utf-8"?>' + #13#10 +
+    '<RevitAddIns>' + #13#10 +
+    '  <AddIn Type="Application">' + #13#10 +
+    '    <Name>SheetMerge</Name>' + #13#10 +
+    '    <Assembly>' + AssemblyPath + '</Assembly>' + #13#10 +
+    '    <AddInId>c24f0472-03f7-4f11-ac8b-da068aed85d9</AddInId>' + #13#10 +
+    '    <FullClassName>SheetMerge.Revit.Shared.SheetMergeApp</FullClassName>' + #13#10 +
+    '    <VendorId>SMRG</VendorId>' + #13#10 +
+    '    <VendorDescription>SheetMerge - Revit sheets to one merged DWG</VendorDescription>' + #13#10 +
+    '  </AddIn>' + #13#10 +
+    '</RevitAddIns>';
+  Result := SaveStringToFile(Path, Content, False);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var Root: string;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    Root := ExpandConstant('{userappdata}') + '\SheetMerge';
+    if RevitInstalled('2023') then WriteAddin('2023', Root + '\Revit2023\SheetMerge.Revit2023.dll');
+    if RevitInstalled('2024') then WriteAddin('2024', Root + '\Revit2024\SheetMerge.Revit2024.dll');
+    if RevitInstalled('2025') then WriteAddin('2025', Root + '\Revit2025\SheetMerge.Revit2025.dll');
+    if RevitInstalled('2026') then WriteAddin('2026', Root + '\Revit2026\SheetMerge.Revit2026.dll');
+    if RevitInstalled('2027') then WriteAddin('2027', Root + '\Revit2027\SheetMerge.Revit2027.dll');
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var Year: string;
+begin
+  if CurUninstallStep = usUninstalled then
+  begin
+    Year := '2023'; DelTree(ExpandConstant('{userappdata}') + '\Autodesk\Revit\Addins\' + Year + '\SheetMerge.addin', False, True, False);
+    Year := '2024'; DelTree(ExpandConstant('{userappdata}') + '\Autodesk\Revit\Addins\' + Year + '\SheetMerge.addin', False, True, False);
+    Year := '2025'; DelTree(ExpandConstant('{userappdata}') + '\Autodesk\Revit\Addins\' + Year + '\SheetMerge.addin', False, True, False);
+    Year := '2026'; DelTree(ExpandConstant('{userappdata}') + '\Autodesk\Revit\Addins\' + Year + '\SheetMerge.addin', False, True, False);
+    Year := '2027'; DelTree(ExpandConstant('{userappdata}') + '\Autodesk\Revit\Addins\' + Year + '\SheetMerge.addin', False, True, False);
+  end;
+end;
+
+function RevitInstalled_2023: Boolean;
+begin
+  Result := RevitInstalled('2023');
+end;
+
+function RevitInstalled_2024: Boolean;
+begin
+  Result := RevitInstalled('2024');
+end;
+
+function RevitInstalled_2025: Boolean;
+begin
+  Result := RevitInstalled('2025');
+end;
+
+function RevitInstalled_2026: Boolean;
+begin
+  Result := RevitInstalled('2026');
+end;
+
+function RevitInstalled_2027: Boolean;
+begin
+  Result := RevitInstalled('2027');
+end;
+
+[Files]
+Source: "..\dist\Revit2023\SheetMerge\*"; DestDir: "{userappdata}\SheetMerge\Revit2023"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: RevitInstalled_2023
+Source: "..\dist\Revit2024\SheetMerge\*"; DestDir: "{userappdata}\SheetMerge\Revit2024"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: RevitInstalled_2024
+Source: "..\dist\Revit2025\SheetMerge\*"; DestDir: "{userappdata}\SheetMerge\Revit2025"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: RevitInstalled_2025
+Source: "..\dist\Revit2026\SheetMerge\*"; DestDir: "{userappdata}\SheetMerge\Revit2026"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: RevitInstalled_2026
+Source: "..\dist\Revit2027\SheetMerge\*"; DestDir: "{userappdata}\SheetMerge\Revit2027"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: RevitInstalled_2027
+
+
+[Icons]
+Name: "{group}\SheetMerge (user folder)"; Filename: "{userappdata}\SheetMerge"
+
+[UninstallDelete]
+; Payload folders are removed with the app dir; settings/presets/logs in
+; %APPDATA%\SheetMerge root files are intentionally kept by default is NOT
+; guaranteed - uninstall removes installed files only.

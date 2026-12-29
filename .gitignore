@@ -1,0 +1,22 @@
+# Build output
+bin/
+obj/
+dist/
+*.user
+*.suo
+.vs/
+
+# Installer output
+*.exe
+!**/accoreconsole.exe
+
+# Local Revit/AutoCAD test files kept out of git
+*.rvt
+*.rfa
+*.dwg
+*.dxf
+*.bak
+
+# Logs and temp
+*.log
+SheetMerge/

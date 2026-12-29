@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Shared, dependency-free core. Targets netstandard2.0 so the same assembly is consumed by
+    .NET Framework 4.8 hosts (Revit 2023-2024, AutoCAD 2023-2024) and .NET 8/10 hosts
+    (Revit/AutoCAD 2025+). Contains no Revit or AutoCAD references: pure data and maths.
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <RootNamespace>SheetMerge.Core</RootNamespace>
+    <AssemblyName>SheetMerge.Core</AssemblyName>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+
+</Project>

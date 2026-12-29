@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    SheetMerge AutoCAD merge plug-in for AutoCAD 2025-2026 (.NET 8).
+    Loaded by accoreconsole.exe via NETLOAD from the script the Revit add-in writes.
+    Set AutoCad2025Path to the AutoCAD install folder if it lives elsewhere
+    (build.ps1 sets it automatically). The 2023-2024 plug-in is the net48 project.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>SheetMerge.AutoCAD.Shared</RootNamespace>
+    <AssemblyName>SheetMerge.AutoCAD</AssemblyName>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <AutoCad2025Path Condition="'$(AutoCad2025Path)' == ''">C:\Program Files\Autodesk\AutoCAD 2025</AutoCad2025Path>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SheetMerge.Core\SheetMerge.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="AcDbMgd">
+      <HintPath>$(AutoCad2025Path)\AcDbMgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="AcMgd">
+      <HintPath>$(AutoCad2025Path)\AcMgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\SheetMerge.AutoCAD.Shared\**\*.cs" LinkBase="Shared" />
+  </ItemGroup>
+
+</Project>

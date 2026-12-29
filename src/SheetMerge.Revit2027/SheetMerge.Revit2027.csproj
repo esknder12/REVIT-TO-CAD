@@ -1,0 +1,56 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    SheetMerge for Revit 2027 (net10.0-windows).
+    All source is shared with the other Revit editions in ..\SheetMerge.Revit.Shared;
+    this project only fixes the target framework, assembly name and Revit API references.
+    Set Revit2027Path if Revit is installed somewhere unusual (build.ps1 sets it automatically).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>SheetMerge.Revit.Shared</RootNamespace>
+    <AssemblyName>SheetMerge.Revit2027</AssemblyName>
+    <DefineConstants>REVIT2025_PLUS</DefineConstants>
+    <SuppressNETCoreSdkPreviewMessage>true</SuppressNETCoreSdkPreviewMessage>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Revit2027Path Condition="'$(Revit2027Path)' == ''">C:\Program Files\Autodesk\Revit 2027</Revit2027Path>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SheetMerge.Core\SheetMerge.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="RevitAPI">
+      <HintPath>$(Revit2027Path)\RevitAPI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="RevitAPIUI">
+      <HintPath>$(Revit2027Path)\RevitAPIUI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\SheetMerge.Revit.Shared\**\*.cs" LinkBase="Shared" />
+    <Page Include="..\SheetMerge.Revit.Shared\**\*.xaml" LinkBase="Shared" />
+    <Resource Include="..\SheetMerge.Revit.Shared\Resources\icon16.png">
+      <Link>Resources\icon16.png</Link>
+      <LogicalName>Resources/icon16.png</LogicalName>
+    </Resource>
+    <Resource Include="..\SheetMerge.Revit.Shared\Resources\icon32.png">
+      <Link>Resources\icon32.png</Link>
+      <LogicalName>Resources/icon32.png</LogicalName>
+    </Resource>
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,584 @@
+<Window x:Class="SheetMerge.Revit.Shared.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:SheetMerge.Revit.Shared"
+        Title="SheetMerge" Width="1200" Height="760" MinWidth="1000" MinHeight="650"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#E8EFFD" FontFamily="Inter, Segoe UI" FontSize="13" Foreground="#1F2430">
+    <Window.Resources>
+        <local:EnumBoolConverter x:Key="EnumBool"/>
+        <local:DwgVersionDisplayConverter x:Key="DwgVerConv"/>
+        <local:BoolToVisibilityConverter x:Key="BoolToVisibility"/>
+        <local:ZeroCountVisibleConverter x:Key="CountToVisibility"/>
+
+        <SolidColorBrush x:Key="PrimaryBrush" Color="#2C153B"/>
+        <SolidColorBrush x:Key="LavenderBrush" Color="#EAD6FF"/>
+        <SolidColorBrush x:Key="SkyBrush" Color="#D4EBFF"/>
+        <SolidColorBrush x:Key="BorderBrush" Color="#DCE2F0"/>
+        <SolidColorBrush x:Key="MutedBrush" Color="#586174"/>
+        <SolidColorBrush x:Key="SuccessBrush" Color="#1E8E5A"/>
+        <SolidColorBrush x:Key="WarningBrush" Color="#B7791F"/>
+        <SolidColorBrush x:Key="ErrorBrush" Color="#BA1A1A"/>
+        <SolidColorBrush x:Key="CanvasBrush" Color="#1B1524"/>
+
+        <Style x:Key="CardStyle" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="16"/>
+            <Setter Property="Padding" Value="16"/>
+        </Style>
+
+        <Style x:Key="PrimaryButton" TargetType="Button">
+            <Setter Property="Background" Value="{StaticResource PrimaryBrush}"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="Padding" Value="18,0"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="18" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Opacity" Value="0.88"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.45"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="LavenderButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="{StaticResource LavenderBrush}"/>
+            <Setter Property="Foreground" Value="#2C153B"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+
+        <Style x:Key="GhostButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#586174"/>
+            <Setter Property="FontWeight" Value="Normal"/>
+        </Style>
+
+        <Style x:Key="SmallIconButton" TargetType="Button">
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Background" Value="#EFF3FC"/>
+            <Setter Property="Foreground" Value="#2C153B"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="14">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="FieldTextBox" TargetType="TextBox">
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Padding" Value="8,0"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Background" Value="#F7F9FE"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
+                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="FieldCombo" TargetType="ComboBox">
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+            <Setter Property="Background" Value="#F7F9FE"/>
+        </Style>
+
+        <Style x:Key="SegmentRadio" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#586174"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="10" Padding="12,5">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource PrimaryBrush}"/>
+                                <Setter Property="Foreground" Value="White"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="PanelTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+
+        <Style x:Key="FieldLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="#586174"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+
+        <Style x:Key="MainViewStyle" TargetType="Grid">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding State}" Value="Main"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="ProgressViewStyle" TargetType="Grid">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding State}" Value="Progress"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="ResultViewStyle" TargetType="Grid">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding State}" Value="Result"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="FooterViewStyle" TargetType="Border">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding State}" Value="Main"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="BadgeStyle" TargetType="Border">
+            <Setter Property="CornerRadius" Value="9"/>
+            <Setter Property="Padding" Value="8,2"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+    </Window.Resources>
+
+    <Border Background="#F7F9FE" CornerRadius="20" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Margin="10">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- ===== Header ===== -->
+            <Border Grid.Row="0" Background="White" CornerRadius="20,20,0,0" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="20,12">
+                <Grid>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Width="36" Height="36" CornerRadius="10" Background="{StaticResource LavenderBrush}" Margin="0,0,10,0">
+                            <Image Source="Resources/icon32.png" Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="SheetMerge" FontSize="17" FontWeight="Bold"/>
+                                <Border Style="{StaticResource BadgeStyle}" Background="{StaticResource SkyBrush}" Margin="8,0,0,0">
+                                    <TextBlock Text="{Binding RevitVersionLabel}" FontSize="11" Foreground="#0F2942"/>
+                                </Border>
+                            </StackPanel>
+                            <TextBlock Text="{Binding ProjectFileName}" FontFamily="Consolas, monospace" FontSize="11" Foreground="{StaticResource MutedBrush}"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <TextBlock Text="Preset" Foreground="{StaticResource MutedBrush}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <ComboBox Style="{StaticResource FieldCombo}" Width="230" ItemsSource="{Binding Presets}" DisplayMemberPath="Name"
+                                  SelectedItem="{Binding SelectedPreset}" IsEnabled="{Binding IsMainState}" Margin="0,0,10,0"/>
+                        <Button Style="{StaticResource LavenderButton}" Content="Save preset" Click="SavePreset_Click" IsEnabled="{Binding IsMainState}" Margin="0,0,10,0"/>
+                        <Button Style="{StaticResource SmallIconButton}" Content="⚙" FontSize="15" ToolTip="Settings" Click="Settings_Click" IsEnabled="{Binding IsMainState}"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- ===== Main view ===== -->
+            <Grid Grid.Row="1" Style="{StaticResource MainViewStyle}" Margin="12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0" Background="#FFF4D6" BorderBrush="#E8D48B" BorderThickness="1" CornerRadius="10" Padding="12,8" Margin="0,0,0,10"
+                        Visibility="{Binding AutoCadMissingVisible, Converter={StaticResource BoolToVisibility}}">
+                    <Grid>
+                        <TextBlock TextWrapping="Wrap" FontSize="12">
+                            <Run FontWeight="SemiBold" Text="AutoCAD not found. "/>
+                            <Run Text="SheetMerge merges with the AutoCAD core console (AutoCAD 2023 or later, full version). Without it you can still export one DWG per sheet. "/>
+                            <Run Text="{Binding AutoCadLabel}"/>
+                        </TextBlock>
+                        <Button Style="{StaticResource LavenderButton}" Content="Locate AutoCAD" HorizontalAlignment="Right" VerticalAlignment="Center" Height="28" Click="LocateAutoCad_Click"/>
+                    </Grid>
+                </Border>
+
+                <Grid Grid.Row="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="35*" MinWidth="290"/>
+                        <ColumnDefinition Width="8"/>
+                        <ColumnDefinition Width="30*" MinWidth="250"/>
+                        <ColumnDefinition Width="8"/>
+                        <ColumnDefinition Width="35*" MinWidth="290"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left: Sheets -->
+                    <Border Grid.Column="0" Style="{StaticResource CardStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Grid Grid.Row="0" Margin="0,0,0,10">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="10" Height="10" Fill="{StaticResource LavenderBrush}" Stroke="#2C153B" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Style="{StaticResource PanelTitle}" Text="Sheets"/>
+                                </StackPanel>
+                                <Border Style="{StaticResource BadgeStyle}" Background="{StaticResource LavenderBrush}" HorizontalAlignment="Right">
+                                    <TextBlock Text="{Binding SelectedBadgeText}" FontSize="11" Foreground="#2C153B"/>
+                                </Border>
+                            </Grid>
+
+                            <Grid Grid.Row="1" Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="8"/>
+                                    <ColumnDefinition Width="150"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Style="{StaticResource FieldTextBox}" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" ToolTip="Search number or name"/>
+                                <ComboBox Grid.Column="2" Style="{StaticResource FieldCombo}" ItemsSource="{Binding DisciplineFilters}" DisplayMemberPath="Label"
+                                          SelectedItem="{Binding DisciplineFilter}"/>
+                            </Grid>
+
+                            <Grid Grid.Row="2" Margin="0,0,0,6">
+                                <CheckBox x:Name="SelectAllCheck" Content="Select all (visible)" VerticalAlignment="Center" Checked="SelectAll_Changed" Unchecked="SelectAll_Changed"/>
+                                <TextBlock Text="Reorder" HorizontalAlignment="Right" Foreground="{StaticResource MutedBrush}" FontSize="11" VerticalAlignment="Center"/>
+                            </Grid>
+
+                            <ListBox Grid.Row="3" x:Name="SheetsList" ItemsSource="{Binding FilteredSheets}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                                     Background="White" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     PreviewMouseLeftButtonDown="SheetsList_PreviewMouseLeftButtonDown"
+                                     DragOver="SheetsList_DragOver" Drop="SheetsList_Drop" KeyDown="SheetsList_KeyDown">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                        <Setter Property="Padding" Value="0"/>
+                                        <Setter Property="Margin" Value="0"/>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="4,5">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="26"/>
+                                                <ColumnDefinition Width="24"/>
+                                                <ColumnDefinition Width="62"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <CheckBox Grid.Column="0" IsChecked="{Binding IsChecked, Mode=TwoWay}" VerticalAlignment="Center" Click="SheetCheck_Click"/>
+                                            <TextBlock Grid.Column="1" x:Name="DragHandle" Text="⠿" Foreground="#9AA3B8" Cursor="SizeAll" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                                            <TextBlock Grid.Column="2" Text="{Binding SheetNumber}" FontFamily="Consolas, monospace" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="3" Text="{Binding SheetName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+
+                            <Grid Grid.Row="4" Margin="0,8,0,0">
+                                <TextBlock Text="{Binding SheetsFooterText}" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+                                <TextBlock Text="Drag rows to reorder" HorizontalAlignment="Right" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+                            </Grid>
+                        </Grid>
+                    </Border>
+
+                    <!-- Middle: Output -->
+                    <Border Grid.Column="2" Style="{StaticResource CardStyle}">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Ellipse Width="10" Height="10" Fill="{StaticResource SkyBrush}" Stroke="#2E57C2" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <TextBlock Style="{StaticResource PanelTitle}" Text="Output"/>
+                                    </StackPanel>
+                                    <Border Style="{StaticResource BadgeStyle}" Background="{StaticResource SkyBrush}" HorizontalAlignment="Right">
+                                        <TextBlock Text="{Binding DwgVersionBadgeText}" FontSize="11" Foreground="#0F2942"/>
+                                    </Border>
+                                </Grid>
+
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Export into"/>
+                                <Border Background="#EEF1F8" CornerRadius="12" Padding="3" Margin="0,0,0,12">
+                                    <UniformGrid Columns="3">
+                                        <RadioButton Style="{StaticResource SegmentRadio}" GroupName="OutputModeGroup" Content="Layouts"
+                                                     IsChecked="{Binding OutputMode, Converter={StaticResource EnumBool}, ConverterParameter=LayoutsOnly, Mode=TwoWay}"/>
+                                        <RadioButton Style="{StaticResource SegmentRadio}" GroupName="OutputModeGroup" Content="Model Space"
+                                                     IsChecked="{Binding OutputMode, Converter={StaticResource EnumBool}, ConverterParameter=ModelSpaceOnly, Mode=TwoWay}"/>
+                                        <RadioButton Style="{StaticResource SegmentRadio}" GroupName="OutputModeGroup" Content="Both"
+                                                     IsChecked="{Binding OutputMode, Converter={StaticResource EnumBool}, ConverterParameter=Both, Mode=TwoWay}"/>
+                                    </UniformGrid>
+                                </Border>
+
+                                <Border Background="#F7F9FE" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource FieldLabel}" Text="Arrangement"/>
+                                        <Border Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="3" Margin="0,0,0,10">
+                                            <UniformGrid Columns="3">
+                                                <RadioButton Style="{StaticResource SegmentRadio}" GroupName="ArrangementGroup" Content="Row"
+                                                             IsChecked="{Binding Arrangement, Converter={StaticResource EnumBool}, ConverterParameter=Row, Mode=TwoWay}"/>
+                                                <RadioButton Style="{StaticResource SegmentRadio}" GroupName="ArrangementGroup" Content="Column"
+                                                             IsChecked="{Binding Arrangement, Converter={StaticResource EnumBool}, ConverterParameter=Column, Mode=TwoWay}"/>
+                                                <RadioButton Style="{StaticResource SegmentRadio}" GroupName="ArrangementGroup" Content="Grid"
+                                                             IsChecked="{Binding Arrangement, Converter={StaticResource EnumBool}, ConverterParameter=Grid, Mode=TwoWay}"/>
+                                            </UniformGrid>
+                                        </Border>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="8"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0">
+                                                <TextBlock Style="{StaticResource FieldLabel}" Text="Gap (mm)"/>
+                                                <TextBox Style="{StaticResource FieldTextBox}" Text="{Binding GapText, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding GapEnabled}"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2">
+                                                <TextBlock Style="{StaticResource FieldLabel}" Text="Items per row"/>
+                                                <TextBox Style="{StaticResource FieldTextBox}" Text="{Binding ItemsPerRowText, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding ItemsPerRowEnabled}"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <CheckBox Content="Auto gap (10% of widest tile)" IsChecked="{Binding GapIsAuto}" Margin="0,8,0,0"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Scale"/>
+                                <Border Background="#EEF1F8" CornerRadius="12" Padding="3" Margin="0,0,0,12">
+                                    <UniformGrid Columns="2">
+                                        <RadioButton Style="{StaticResource SegmentRadio}" GroupName="ScaleGroup" Content="Real size (1:1)"
+                                                     IsChecked="{Binding ScaleMode, Converter={StaticResource EnumBool}, ConverterParameter=RealSize, Mode=TwoWay}"/>
+                                        <RadioButton Style="{StaticResource SegmentRadio}" GroupName="ScaleGroup" Content="Paper size"
+                                                     IsChecked="{Binding ScaleMode, Converter={StaticResource EnumBool}, ConverterParameter=PaperSize, Mode=TwoWay}"/>
+                                    </UniformGrid>
+                                </Border>
+
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Revit DWG export setup"/>
+                                <ComboBox Style="{StaticResource FieldCombo}" ItemsSource="{Binding ExportSetups}" SelectedItem="{Binding ExportSetupDisplay}" Margin="0,0,0,12"/>
+
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="DWG version"/>
+                                <ComboBox Style="{StaticResource FieldCombo}" ItemsSource="{Binding DwgVersions}" SelectedItem="{Binding DwgVersion}" Margin="0,0,0,12">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Converter={StaticResource DwgVerConv}}"/>
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Folder"/>
+                                <Grid Margin="0,0,0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Style="{StaticResource FieldTextBox}" FontFamily="Consolas, monospace" FontSize="12"
+                                             Text="{Binding Folder, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
+                                    <Button Grid.Column="2" Style="{StaticResource LavenderButton}" Content="Browse" Height="32" Click="BrowseFolder_Click"/>
+                                </Grid>
+                                <TextBlock Text="{Binding FolderError}" Foreground="{StaticResource ErrorBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10"
+                                           Visibility="{Binding FolderErrorVisible, Converter={StaticResource BoolToVisibility}}"/>
+
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="File name"/>
+                                <TextBox Style="{StaticResource FieldTextBox}" FontFamily="Consolas, monospace" FontSize="12"
+                                         Text="{Binding FileName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                <TextBlock Text="Tokens: {project} {preset} {date} {count} — .dwg is added for you." Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,4,0,0"/>
+                                <CheckBox Content="Prefix layout names with sheet number" IsChecked="{Binding LayoutsUseSheetNumberPrefix, Mode=TwoWay}" Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+
+                    <!-- Right: Preview -->
+                    <Border Grid.Column="4" Style="{StaticResource CardStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <Grid Grid.Row="0" Margin="0,0,0,10">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="10" Height="10" Fill="#FBE38E" Stroke="#B7791F" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Style="{StaticResource PanelTitle}" Text="Preview"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Button Style="{StaticResource SmallIconButton}" Content="−" Click="ZoomOut_Click" ToolTip="Zoom out"/>
+                                    <TextBlock Text="{Binding ZoomPercentText}" Width="44" TextAlignment="Center" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}"/>
+                                    <Button Style="{StaticResource SmallIconButton}" Content="+" Click="ZoomIn_Click" ToolTip="Zoom in" Margin="0,0,6,0"/>
+                                    <Button Style="{StaticResource SmallIconButton}" Content="Fit" Width="36" FontSize="11" Click="ZoomFit_Click" ToolTip="Fit tiles to preview"/>
+                                </StackPanel>
+                            </Grid>
+                            <Border Grid.Row="1" Background="{StaticResource CanvasBrush}" CornerRadius="12" ClipToBounds="True">
+                                <Grid>
+                                    <local:TilePreview x:Name="PreviewCanvas" Tiles="{Binding PreviewTiles}" Zoom="{Binding ZoomFactor}"/>
+                                    <TextBlock Text="{Binding PreviewHeaderText}" Foreground="#CFC7DE" FontFamily="Consolas, monospace" FontSize="12" Margin="12,10,0,0" VerticalAlignment="Top"/>
+                                    <Border Style="{StaticResource BadgeStyle}" Background="#2C153B" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,10,0">
+                                        <TextBlock Text="{Binding PreviewTileCountText}" Foreground="#DBBBEC" FontSize="11"/>
+                                    </Border>
+                                    <TextBlock Text="Numbers are preview-only" Foreground="#9A92AD" FontFamily="Consolas, monospace" FontSize="11" Margin="12,0,0,10" VerticalAlignment="Bottom"/>
+                                    <TextBlock Text="{Binding PreviewGapText}" Foreground="#9A92AD" FontFamily="Consolas, monospace" FontSize="11" Margin="0,0,12,10" HorizontalAlignment="Right" VerticalAlignment="Bottom"/>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Grid>
+
+            <!-- ===== Progress view ===== -->
+            <Grid Grid.Row="1" Style="{StaticResource ProgressViewStyle}" Margin="12">
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Text="Exporting…" FontSize="17" FontWeight="Bold" Margin="0,0,0,16"/>
+                        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,16">
+                            <StackPanel Margin="0,0,36,0">
+                                <TextBlock Text="1 · Export from Revit" FontWeight="SemiBold"/>
+                                <TextBlock Text="{Binding Step1State}" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,36,0">
+                                <TextBlock Text="2 · Merge in AutoCAD" FontWeight="SemiBold"/>
+                                <TextBlock Text="{Binding Step2State}" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="3 · Verify and save" FontWeight="SemiBold"/>
+                                <TextBlock Text="{Binding Step3State}" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <ProgressBar Grid.Row="2" Height="10" Minimum="0" Maximum="100" Value="{Binding OverallPercent}" Margin="0,0,0,8"/>
+                        <Grid Grid.Row="3" Margin="0,0,0,12">
+                            <TextBlock Text="{Binding ProgressText}"/>
+                            <TextBlock Text="{Binding ElapsedText}" HorizontalAlignment="Right" Foreground="{StaticResource MutedBrush}"/>
+                        </Grid>
+                        <ListBox Grid.Row="4" ItemsSource="{Binding RunStatuses}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Background="White">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="6,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="16"/>
+                                            <ColumnDefinition Width="70"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="90"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Ellipse Grid.Column="0" Width="9" Height="9" VerticalAlignment="Center" Fill="{DynamicResource {Binding StatusBrushKey}}"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding SheetNumber}" FontFamily="Consolas, monospace"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding SheetName}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="3" Text="{Binding Status}" HorizontalAlignment="Right" FontWeight="SemiBold"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+                            <TextBlock Text="Esc also cancels. Your Revit model is never modified." Foreground="{StaticResource MutedBrush}" FontSize="12" VerticalAlignment="Center" Margin="0,0,16,0"/>
+                            <Button Style="{StaticResource LavenderButton}" Content="Cancel" Click="CancelRun_Click"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- ===== Result view ===== -->
+            <Grid Grid.Row="1" Style="{StaticResource ResultViewStyle}" Margin="12">
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" x:Name="ResultTitleText" Text="{Binding ResultTitle}" FontSize="19" FontWeight="Bold" Margin="0,0,0,8"/>
+                        <TextBlock Grid.Row="1" Text="{Binding ResultSummary}" TextWrapping="Wrap" Foreground="#3B4453" Margin="0,0,0,14"/>
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <TextBlock Text="Warnings and notes" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                <ItemsControl ItemsSource="{Binding ResultWarnings}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,2" Foreground="#5B4A1F"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="No warnings — everything transferred cleanly." Foreground="{StaticResource MutedBrush}" Margin="0,2"
+                                           Visibility="{Binding ResultWarnings.Count, Converter={StaticResource CountToVisibility}}"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+                            <Button Style="{StaticResource LavenderButton}" Content="Retry failed sheets" Click="RetryFailed_Click" Margin="0,0,10,0">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource LavenderButton}">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ShowRetry}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button Style="{StaticResource LavenderButton}" Content="Open folder" Click="OpenFolder_Click" Margin="0,0,10,0"/>
+                            <Button Style="{StaticResource LavenderButton}" Content="View report" Click="ViewReport_Click" Margin="0,0,10,0"/>
+                            <Button Style="{StaticResource GhostButton}" Content="Close" Click="Close_Click" Margin="0,0,10,0"/>
+                            <Button Style="{StaticResource PrimaryButton}" Content="Open DWG" Click="OpenDwg_Click">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ShowOpenDwg}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- ===== Footer (main view) ===== -->
+            <Border Grid.Row="2" Background="White" CornerRadius="0,0,20,20" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="20,10"
+                    Style="{StaticResource FooterViewStyle}">
+                <Grid>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="✓" Foreground="{StaticResource SuccessBrush}" FontWeight="Bold" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="Layers and colours match Revit export" Foreground="{StaticResource MutedBrush}" FontSize="12" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Style="{StaticResource GhostButton}" Content="Cancel" Click="Close_Click" Margin="0,0,12,0"/>
+                        <Button x:Name="ExportButton" Style="{StaticResource PrimaryButton}" Content="{Binding ExportButtonText}" IsEnabled="{Binding CanExport}" Click="Export_Click"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

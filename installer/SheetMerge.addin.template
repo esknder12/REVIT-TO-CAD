@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SheetMerge Revit add-in manifest template.
+  %%ASSEMBLY_PATH%% is replaced at install/build time with the absolute path
+  to SheetMerge.Revit<Year>.dll (for example under %APPDATA%\SheetMerge\Revit2026\).
+  The same ClientId is used for every Revit version: it identifies this add-in to Revit.
+-->
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>SheetMerge</Name>
+    <Assembly>%%ASSEMBLY_PATH%%</Assembly>
+    <AddInId>c24f0472-03f7-4f11-ac8b-da068aed85d9</AddInId>
+    <FullClassName>SheetMerge.Revit.Shared.SheetMergeApp</FullClassName>
+    <VendorId>SMRG</VendorId>
+    <VendorDescription>SheetMerge - Revit sheets to one merged DWG</VendorDescription>
+  </AddIn>
+</RevitAddIns>
