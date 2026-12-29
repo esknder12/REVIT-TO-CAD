@@ -45,7 +45,7 @@ namespace SheetMerge.Revit.Shared
         private Stopwatch _runStopwatch;
         private ExportRunRequest _lastRequest;
         private ExportRunResult _lastResult;
-        private Point _dragStartPoint;
+        private System.Windows.Point _dragStartPoint;
         private SheetRowViewModel _dragItem;
         private int _lastClickedSheetIndex = -1;
         private bool _suppressSelectAll;
@@ -403,7 +403,7 @@ namespace SheetMerge.Revit.Shared
             }
         }
 
-        private int IndexFromPoint(Point position)
+        private int IndexFromPoint(System.Windows.Point position)
         {
             for (int i = 0; i < SheetsList.Items.Count; i++)
             {
