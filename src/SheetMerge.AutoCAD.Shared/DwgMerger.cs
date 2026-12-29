@@ -182,6 +182,20 @@ namespace SheetMerge.AutoCAD.Shared
                     catch (Exception ex) { Log.Warn("DwgMerger: host-clone measurement failed for sheet " + entry.SheetNumber + " (non-fatal): " + ex.Message); }
                 }
 
+                if (!inventory.ModelExtents.Has && entry.IncludeModelSpace)
+                {
+                    try
+                    {
+                        ExtentInfo docMeasured = MeasureViaDocumentOpen(entry.SourceDwgPath, inventory);
+                        if (docMeasured.Has)
+                        {
+                            inventory.ModelExtents = docMeasured;
+                            inventory.ContentSource = inventory.ContentSource + "+docopen";
+                        }
+                    }
+                    catch (Exception ex) { Log.Warn("DwgMerger: document-open measurement failed for sheet " + entry.SheetNumber + " (non-fatal): " + ex.Message); }
+                }
+
                 _inventories[entry.Index] = inventory;
                 Log.Info("DwgMerger: sheet " + entry.SheetNumber + " inventory: modelEntities=" + inventory.ModelExtents.EntityCount
                     + " types=[" + string.Join(", ", inventory.ModelEntityTypeNames.ToArray()) + "]"
@@ -1889,6 +1903,62 @@ namespace SheetMerge.AutoCAD.Shared
         /// computes extents reliably. The temporary block is erased immediately;
         /// <see cref="CleanupMeasureBlocks"/> sweeps any leftovers before saving.
         /// </summary>
+        /// <summary>
+        /// Measurement by opening the sheet DWG as a real (editor) document and
+        /// measuring its model space there. Revit-exported block references
+        /// refuse extents in secondary/side databases (eNullExtents everywhere:
+        /// GeometricExtents, Bounds, definition traversal, explode, cloning),
+        /// but a sheet opened as an actual drawing measures normally.
+        /// The document is opened read-only and discarded afterwards.
+        /// </summary>
+        private ExtentInfo MeasureViaDocumentOpen(string path, SheetInventory inventory)
+        {
+            ExtentInfo result = new ExtentInfo();
+            Document doc = null;
+            try
+            {
+                try { doc = Application.DocumentManager.Open(path, true); }
+                catch (Exception openEx) { Log.Warn("DwgMerger: could not open sheet as document '" + path + "': " + openEx.Message); return result; }
+                if (doc == null) { Log.Warn("DwgMerger: opening sheet as document returned null for '" + path + "'"); return result; }
+                DocumentLock docLock = null;
+                try { docLock = doc.LockDocument(); } catch { }
+                using (docLock)
+                using (Transaction tr = StartTx(doc.Database))
+                {
+                    ObjectId modelId = ModelSpaceId(tr, doc.Database);
+                    BlockTableRecord model = tr.GetObject(modelId, OpenMode.ForRead) as BlockTableRecord;
+                    int seen = 0;
+                    if (model != null)
+                    {
+                        foreach (ObjectId id in model)
+                        {
+                            Entity e = null;
+                            try { e = tr.GetObject(id, OpenMode.ForRead) as Entity; } catch { }
+                            if (e == null) continue;
+                            seen++;
+                            ExtentInfo m = MeasureEntity(tr, e, 0, inventory);
+                            if (m.Has)
+                            {
+                                result.Add(m.MinX, m.MinY, m.MinZ);
+                                result.Add(m.MaxX, m.MaxY, m.MaxZ);
+                            }
+                        }
+                    }
+                    Log.Info("DwgMerger: document-open measure result: has=" + result.Has + " entities=" + seen + (result.Has ? " size=" + result.Width + "x" + result.Height + " min=(" + result.MinX + "," + result.MinY + ")" : string.Empty));
+                    tr.Commit();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("DwgMerger: document-open measurement had trouble (non-fatal): " + ex.Message);
+            }
+            finally
+            {
+                try { if (doc != null) doc.CloseAndDiscard(); } catch { }
+            }
+            return result;
+        }
+
         private ExtentInfo MeasureViaHostClone(Database src, string contentBlockName, SheetInventory inventory)
         {
             ExtentInfo result = new ExtentInfo();
