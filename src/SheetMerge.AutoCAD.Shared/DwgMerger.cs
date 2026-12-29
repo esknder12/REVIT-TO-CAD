@@ -1680,6 +1680,11 @@ namespace SheetMerge.AutoCAD.Shared
         private static ExtentInfo MeasureEntity(Transaction tr, Entity entity, int depth, SheetInventory inventory)
         {
             ExtentInfo result = new ExtentInfo();
+            if (inventory != null && entity != null)
+            {
+                string tn = entity.GetType().Name;
+                if (!inventory.MeasuredTypeNames.Contains(tn) && inventory.MeasuredTypeNames.Count < 16) inventory.MeasuredTypeNames.Add(tn);
+            }
             try
             {
                 AddTo(result, entity.GeometricExtents);
@@ -1724,6 +1729,47 @@ namespace SheetMerge.AutoCAD.Shared
             return result;
         }
 
+        /// <summary>
+        /// Explode-based measurement: flatten a block reference into its leaf
+        /// entities and measure those. Works even when block-definition traversal
+        /// or GeometricExtents refuse (AutoCAD 2024 does both for some
+        /// Revit-exported blocks).
+        /// </summary>
+        private static void TryExplodeMeasure(Entity entity, Transaction tr, int depth, SheetInventory inventory, ExtentInfo result)
+        {
+            BlockReference br = entity as BlockReference;
+            if (br == null || depth >= 6) return;
+            DBObjectCollection parts = new DBObjectCollection();
+            try { br.Explode(parts); }
+            catch (Exception ex)
+            {
+                if (depth == 0) Log.Warn("DwgMerger: explode of block reference failed (non-fatal): " + ex.Message);
+                return;
+            }
+            foreach (DBObject part in parts)
+            {
+                Entity pe = part as Entity;
+                if (pe == null) continue;
+                try
+                {
+                    ExtentInfo subInfo = MeasureEntity(tr, pe, depth + 1, inventory);
+                    if (subInfo.Has)
+                    {
+                        result.Add(subInfo.MinX, subInfo.MinY, subInfo.MinZ);
+                        result.Add(subInfo.MaxX, subInfo.MaxY, subInfo.MaxZ);
+                    }
+                }
+                catch { }
+                finally { try { pe.Dispose(); } catch { } }
+            }
+            if (depth == 0)
+            {
+                string bname = "?";
+                try { bname = br.Name; } catch { }
+                Log.Info("DwgMerger: explode measure of block '" + bname + "': parts=" + parts.Count + " has=" + result.Has);
+            }
+        }
+
         private static void AddTransformed(ExtentInfo target, ExtentInfo source, Matrix3d matrix)
         {
             double[] xs = new double[] { source.MinX, source.MaxX };
@@ -1740,6 +1786,69 @@ namespace SheetMerge.AutoCAD.Shared
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Last-resort content discovery: if the model-space block references yield
+        /// no measurable geometry at all, scan the block table for any block that
+        /// does contain measurable entities and use it as the sheet content
+        /// (Pass 2 clones from ContentBlockName, so measurement and cloning stay
+        /// consistent). Named blocks are tried first, then anonymous ones.
+        /// </summary>
+        private static void DiscoverBlockContent(Database db, Transaction tr, SheetInventory inventory)
+        {
+            try
+            {
+                BlockTable blocks = tr.GetObject(db.BlockTableId, OpenMode.ForRead) as BlockTable;
+                if (blocks == null) return;
+                int examined = 0;
+                for (int pass = 0; pass < 2 && !inventory.ModelExtents.Has; pass++)
+                {
+                    foreach (ObjectId id in blocks)
+                    {
+                        if (inventory.ModelExtents.Has || examined > 50000) break;
+                        BlockTableRecord btr = null;
+                        try { btr = tr.GetObject(id, OpenMode.ForRead) as BlockTableRecord; } catch { }
+                        if (btr == null) continue;
+                        bool isLayout = false;
+                        try { isLayout = btr.IsLayout; } catch { }
+                        if (isLayout) continue;
+                        string bname = null;
+                        try { bname = btr.Name; } catch { }
+                        if (string.IsNullOrEmpty(bname)) continue;
+                        if (string.Equals(bname, "*Model_Space", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (bname.StartsWith("*Paper_Space", StringComparison.OrdinalIgnoreCase)) continue;
+                        bool anonymous = false;
+                        try { anonymous = btr.IsAnonymous; } catch { }
+                        if (pass == 0 && anonymous) continue;
+                        if (pass == 1 && !anonymous) continue;
+                        try { if (IsXrefBlock(btr)) continue; } catch { }
+                        ExtentInfo found = new ExtentInfo();
+                        foreach (ObjectId eid in btr)
+                        {
+                            examined++;
+                            if (examined > 50000) break;
+                            Entity e = null;
+                            try { e = tr.GetObject(eid, OpenMode.ForRead) as Entity; } catch { }
+                            if (e == null || e is Viewport) continue;
+                            ExtentInfo m = MeasureEntity(tr, e, 0, inventory);
+                            if (m.Has)
+                            {
+                                found.Add(m.MinX, m.MinY, m.MinZ);
+                                found.Add(m.MaxX, m.MaxY, m.MaxZ);
+                            }
+                        }
+                        if (found.Has)
+                        {
+                            inventory.ModelExtents = found;
+                            inventory.ContentBlockName = bname;
+                            inventory.ContentSource = pass == 0 ? "discovered" : "discovered-anonymous";
+                            Log.Info("DwgMerger: content discovered in block '" + bname + "' (source=" + inventory.ContentSource + ", size=" + found.Width + "x" + found.Height + ")");
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) { Log.Warn("DwgMerger: block content discovery had trouble (non-fatal): " + ex.Message); }
         }
 
         private static bool TryHeaderExtents(Database db, ExtentInfo target)
