@@ -60,7 +60,7 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Install
 
 **Or get the EXE from GitHub Actions (no local build):** the
 `Build SheetMerge EXE` workflow (.github/workflows/build-installer.yml) builds on a
-Windows runner and publishes `SheetMerge-Setup-1.0.0.exe` as a downloadable artifact
+Windows runner and publishes `SheetMerge-Setup-1.0.0.exe` (2.1 MB) as a [GitHub Release asset](https://github.com/esknder12/REVIT-TO-CAD/releases/tag/v1.0.0) — direct download: https://github.com/esknder12/REVIT-TO-CAD/releases/download/v1.0.0/SheetMerge-Setup-1.0.0.exe (also kept as a workflow artifact)
 (open the run → Artifacts). That CI build contains the **Revit 2026** edition compiled
 against NuGet API assemblies; use the local script above to build every Revit version
 you have installed.
