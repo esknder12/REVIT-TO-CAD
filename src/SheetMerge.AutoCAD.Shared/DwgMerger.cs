@@ -46,6 +46,10 @@ namespace SheetMerge.AutoCAD.Shared
         public List<string> LayoutNames = new List<string>();
         public ExtentInfo ModelExtents = new ExtentInfo();
         public string ExtentsError;
+        public string ContentBlockName = "*Model_Space";
+        public string ContentSource = "model";
+        public int PaperEntityCount;
+        public List<string> ModelEntityTypeNames = new List<string>();
     }
 
     /// <summary>
@@ -161,6 +165,12 @@ namespace SheetMerge.AutoCAD.Shared
                 }
 
                 _inventories[entry.Index] = inventory;
+                Log.Info("DwgMerger: sheet " + entry.SheetNumber + " inventory: modelEntities=" + inventory.ModelExtents.EntityCount
+                    + " types=[" + string.Join(", ", inventory.ModelEntityTypeNames.ToArray()) + "]"
+                    + " paperEntities=" + inventory.PaperEntityCount
+                    + " contentSource=" + inventory.ContentSource + " block=" + inventory.ContentBlockName
+                    + " extentsHas=" + inventory.ModelExtents.Has
+                    + (string.IsNullOrEmpty(inventory.ExtentsError) ? string.Empty : " extentsError=" + inventory.ExtentsError));
                 _extents[entry.Index] = inventory.ModelExtents;
 
                 if (inventory.XrefBlocks.Count > 0)
@@ -389,13 +399,26 @@ namespace SheetMerge.AutoCAD.Shared
                     CloneStylesAndTables(src, srcTr, tr);
 
                     ObjectId srcModelId = ModelSpaceId(srcTr, src);
+                    if (inventory != null && !string.IsNullOrEmpty(inventory.ContentBlockName)
+                        && !string.Equals(inventory.ContentBlockName, "*Model_Space", StringComparison.OrdinalIgnoreCase))
+                    {
+                        try
+                        {
+                            BlockTable srcBlocks = srcTr.GetObject(src.BlockTableId, OpenMode.ForRead) as BlockTable;
+                            if (srcBlocks != null && srcBlocks.Has(inventory.ContentBlockName))
+                            {
+                                srcModelId = srcBlocks[inventory.ContentBlockName];
+                            }
+                        }
+                        catch { }
+                    }
                     CloneBlockDefinitions(src, srcTr, tr);
 
                     int modelCount = 0;
                     if (entry.IncludeModelSpace)
                     {
                         ObjectId dstModelId = ModelSpaceId(tr);
-                        IdMapping mapping = CloneEntities(src, srcTr, tr, srcModelId, dstModelId);
+                        IdMapping mapping = CloneEntities(src, srcTr, tr, srcModelId, dstModelId, true);
                         modelCount = TransformClonedEntities(tr, mapping, srcModelId, factor, delta, outcome);
                     }
                     outcome.ModelObjects = modelCount;
@@ -529,12 +552,29 @@ namespace SheetMerge.AutoCAD.Shared
 
         private IdMapping CloneEntities(Database src, Transaction srcTr, Transaction tr, ObjectId srcBtrId, ObjectId dstBtrId)
         {
+            return CloneEntities(src, srcTr, tr, srcBtrId, dstBtrId, false);
+        }
+
+        private IdMapping CloneEntities(Database src, Transaction srcTr, Transaction tr, ObjectId srcBtrId, ObjectId dstBtrId, bool skipViewports)
+        {
             IdMapping mapping = new IdMapping();
             if (srcBtrId.IsNull || dstBtrId.IsNull) return mapping;
             BlockTableRecord srcBtr = srcTr.GetObject(srcBtrId, OpenMode.ForRead) as BlockTableRecord;
             if (srcBtr == null) return mapping;
             ObjectIdCollection ids = new ObjectIdCollection();
-            foreach (ObjectId id in srcBtr) ids.Add(id);
+            foreach (ObjectId id in srcBtr)
+            {
+                if (skipViewports)
+                {
+                    try
+                    {
+                        Entity candidate = srcTr.GetObject(id, OpenMode.ForRead) as Entity;
+                        if (candidate is Viewport) continue;
+                    }
+                    catch { }
+                }
+                ids.Add(id);
+            }
             if (ids.Count == 0) return mapping;
             _target.WblockCloneObjects(ids, dstBtrId, mapping, DuplicateRecordCloning.Ignore, true);
             return mapping;
@@ -1397,6 +1437,12 @@ namespace SheetMerge.AutoCAD.Shared
         private SheetInventory CollectInventory(Database db)
         {
             SheetInventory inventory = new SheetInventory();
+            Database previousWorkingDatabase = null;
+            bool switchedWorkingDatabase = false;
+            try
+            {
+                try { previousWorkingDatabase = HostApplicationServices.WorkingDatabase; HostApplicationServices.WorkingDatabase = db; switchedWorkingDatabase = true; }
+                catch { switchedWorkingDatabase = false; }
             using (Transaction tr = StartTx(db))
             {
                 try
@@ -1471,6 +1517,11 @@ namespace SheetMerge.AutoCAD.Shared
                             try { entity = tr.GetObject(id, OpenMode.ForRead) as Entity; } catch { }
                             if (entity == null) continue;
                             inventory.ModelExtents.EntityCount++;
+                            string entityTypeName = entity.GetType().Name;
+                            if (!inventory.ModelEntityTypeNames.Contains(entityTypeName) && inventory.ModelEntityTypeNames.Count < 8)
+                            {
+                                inventory.ModelEntityTypeNames.Add(entityTypeName);
+                            }
                             ExtentInfo measured = MeasureEntity(tr, entity, 0, inventory);
                             if (measured.Has)
                             {
@@ -1503,7 +1554,51 @@ namespace SheetMerge.AutoCAD.Shared
                     try { if (previousWorkingDatabase != null) HostApplicationServices.WorkingDatabase = previousWorkingDatabase; } catch { }
                 }
 
+                // Fallbacks when model-space entities could not be measured:
+                // (1) the sheet layout's paper-space block (some exports keep the
+                //     sheet geometry there), (2) the DWG header extents.
+                if (!inventory.ModelExtents.Has && layouts.Count > 0)
+                {
+                    try
+                    {
+                        BlockTableRecord paperBlock = tr.GetObject(layouts[0].BlockTableRecordId, OpenMode.ForRead) as BlockTableRecord;
+                        if (paperBlock != null)
+                        {
+                            ExtentInfo paperExtents = new ExtentInfo();
+                            foreach (ObjectId pid in paperBlock)
+                            {
+                                Entity pe = null;
+                                try { pe = tr.GetObject(pid, OpenMode.ForRead) as Entity; } catch { }
+                                if (pe == null || pe is Viewport) continue;
+                                inventory.PaperEntityCount++;
+                                ExtentInfo m = MeasureEntity(tr, pe, 0, inventory);
+                                if (m.Has)
+                                {
+                                    paperExtents.Add(m.MinX, m.MinY, m.MinZ);
+                                    paperExtents.Add(m.MaxX, m.MaxY, m.MaxZ);
+                                }
+                            }
+                            if (paperExtents.Has)
+                            {
+                                inventory.ModelExtents = paperExtents;
+                                inventory.ContentBlockName = paperBlock.Name;
+                                inventory.ContentSource = "paper";
+                            }
+                        }
+                    }
+                    catch (Exception ex) { Log.Warn("DwgMerger: paper-space measurement failed (non-fatal): " + ex.Message); }
+                }
+                if (!inventory.ModelExtents.Has && TryHeaderExtents(db, inventory.ModelExtents))
+                {
+                    inventory.ContentSource = "header";
+                }
+
                 tr.Commit();
+            }
+            }
+            finally
+            {
+                try { if (switchedWorkingDatabase) HostApplicationServices.WorkingDatabase = previousWorkingDatabase; } catch { }
             }
             return inventory;
         }
@@ -1608,6 +1703,24 @@ namespace SheetMerge.AutoCAD.Shared
                     }
                 }
             }
+        }
+
+        private static bool TryHeaderExtents(Database db, ExtentInfo target)
+        {
+            try
+            {
+                object minObj = GetPropertyValue(db, "Extmin");
+                object maxObj = GetPropertyValue(db, "Extmax");
+                if (!(minObj is Point3d) || !(maxObj is Point3d)) return false;
+                Point3d min = (Point3d)minObj;
+                Point3d max = (Point3d)maxObj;
+                if (Math.Abs(min.X) > 1e12 || Math.Abs(min.Y) > 1e12 || Math.Abs(max.X) > 1e12 || Math.Abs(max.Y) > 1e12) return false;
+                if (!(min.X < max.X || min.Y < max.Y)) return false;
+                target.Add(min.X, min.Y, min.Z);
+                target.Add(max.X, max.Y, max.Z);
+                return true;
+            }
+            catch { return false; }
         }
 
         private static void AddDistinct(List<string> list, string value)
