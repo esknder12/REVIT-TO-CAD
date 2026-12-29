@@ -29,7 +29,14 @@
     <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />
   </ItemGroup>
 
-  <ItemGroup>
+  <!-- CI ONLY: when UseNuGetApi=true (GitHub Actions, no local Autodesk install), the
+       Autodesk API assemblies come from community NuGet packages instead of a local
+       install. Local builds are unchanged (default HintPath references below). -->
+  <ItemGroup Condition="'$(UseNuGetApi)' == 'true'">
+    <PackageReference Include="Revit_All_Main_Versions_API_x64" Version="2025.0.0" IncludeAssets="build;compile" PrivateAssets="All" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseNuGetApi)' != 'true'">
     <Reference Include="RevitAPI">
       <HintPath>$(Revit2025Path)\RevitAPI.dll</HintPath>
       <Private>false</Private>

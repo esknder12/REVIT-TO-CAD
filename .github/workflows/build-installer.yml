@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   build-exe:
-    name: Build installer EXE (Revit 2026 edition)
+    name: Build installer EXE (Revit 2023-2026 editions)
     runs-on: windows-latest
     timeout-minutes: 30
 
@@ -43,34 +43,65 @@ jobs:
         shell: pwsh
         run: dotnet build src/SheetMerge.Revit2026/SheetMerge.Revit2026.csproj -c Release --nologo -p:UseNuGetApi=true
 
+      - name: Build Revit 2025 add-in (NuGet API references)
+        shell: pwsh
+        run: dotnet build src/SheetMerge.Revit2025/SheetMerge.Revit2025.csproj -c Release -p:UseNuGetApi=true
+
+      - name: Build Revit 2023 + 2024 add-ins (best effort)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          dotnet build src/SheetMerge.Revit2023/SheetMerge.Revit2023.csproj -c Release -p:UseNuGetApi=true
+          dotnet build src/SheetMerge.Revit2024/SheetMerge.Revit2024.csproj -c Release -p:UseNuGetApi=true
+
       - name: Build AutoCAD merge plug-in (NuGet API references)
         shell: pwsh
         run: dotnet build src/SheetMerge.AutoCAD2025/SheetMerge.AutoCAD2025.csproj -c Release --nologo -p:UseNuGetApi=true
 
+      - name: Build AutoCAD 2023-2024 merge plug-in (best effort)
+        continue-on-error: true
+        shell: pwsh
+        run: dotnet build src/SheetMerge.AutoCAD2023/SheetMerge.AutoCAD2023.csproj -c Release -p:UseNuGetApi=true
+
       - name: Stage installer payload
         shell: pwsh
         run: |
-          $stage = "dist/Revit2026/SheetMerge"
-          New-Item -ItemType Directory -Force -Path "$stage/AutoCAD/net8" | Out-Null
-          Copy-Item "src/SheetMerge.Revit2026/bin/Release/net8.0-windows/SheetMerge.Revit2026.dll" "$stage/"
-          Copy-Item "src/SheetMerge.Revit2026/bin/Release/net8.0-windows/SheetMerge.Core.dll" "$stage/"
-          Copy-Item "src/SheetMerge.AutoCAD2025/bin/Release/net8.0-windows/SheetMerge.AutoCAD.dll" "$stage/AutoCAD/net8/"
-          Copy-Item "src/SheetMerge.AutoCAD2025/bin/Release/net8.0-windows/SheetMerge.Core.dll" "$stage/AutoCAD/net8/"
-          # Inno requires every [Files] Source folder to exist at compile time,
-          # even when its runtime Check: excludes it. Create empty placeholders
-          # for editions this CI build does not stage.
-          foreach ($year in 2023, 2024, 2025, 2027) {
-            $dir = "dist/Revit$year/SheetMerge"
-            New-Item -ItemType Directory -Force -Path $dir | Out-Null
-            # Inno fails compilation when a [Files] wildcard matches nothing.
-            Set-Content -Path "$dir/placeholder.txt" -Value "No SheetMerge edition was built for Revit $year on the CI runner." -Encoding utf8
+          function Copy-IfExists($src, $dstDir) {
+            if (Test-Path $src) { Copy-Item $src $dstDir -Force; Write-Host "staged $src" }
+            else { Write-Host "skip (not built): $src" }
           }
-          Get-ChildItem -Recurse $stage | Select-Object FullName, Length
-          # The installer script only embeds editions for Revit versions it detects
-          # on the build machine. The runner has no Revit, so present a stub folder
-          # to include the 2026 payload; on the end user's PC the check runs for real.
-          New-Item -ItemType Directory -Force -Path "C:\Program Files\Autodesk\Revit 2026" | Out-Null
-          New-Item -ItemType File -Force -Path "C:\Program Files\Autodesk\Revit 2026\Revit.exe" | Out-Null
+          $editions = @(
+            @{ Year = 2023; Tfm = "net48" },
+            @{ Year = 2024; Tfm = "net48" },
+            @{ Year = 2025; Tfm = "net8.0-windows" },
+            @{ Year = 2026; Tfm = "net8.0-windows" }
+          )
+          foreach ($e in $editions) {
+            $stage = "dist/Revit$($e.Year)/SheetMerge"
+            New-Item -ItemType Directory -Force -Path "$stage/AutoCAD/net8", "$stage/AutoCAD/net48" | Out-Null
+            $bin = "src/SheetMerge.Revit$($e.Year)/bin/Release/$($e.Tfm)"
+            Copy-IfExists "$bin/SheetMerge.Revit$($e.Year).dll" "$stage/"
+            Copy-IfExists "$bin/SheetMerge.Core.dll" "$stage/"
+            Copy-IfExists "src/SheetMerge.AutoCAD2025/bin/Release/net8.0-windows/SheetMerge.AutoCAD.dll" "$stage/AutoCAD/net8/"
+            Copy-IfExists "src/SheetMerge.AutoCAD2025/bin/Release/net8.0-windows/SheetMerge.Core.dll" "$stage/AutoCAD/net8/"
+            Copy-IfExists "src/SheetMerge.AutoCAD2023/bin/Release/net48/SheetMerge.AutoCAD.dll" "$stage/AutoCAD/net48/"
+            Copy-IfExists "src/SheetMerge.AutoCAD2023/bin/Release/net48/SheetMerge.Core.dll" "$stage/AutoCAD/net48/"
+            if (-not (Test-Path "$stage/SheetMerge.Revit$($e.Year).dll")) {
+              Set-Content -Path "$stage/placeholder.txt" -Value "No SheetMerge edition was built for Revit $($e.Year) on the CI runner." -Encoding utf8
+            }
+          }
+          New-Item -ItemType Directory -Force -Path "dist/Revit2027/SheetMerge" | Out-Null
+          Set-Content -Path "dist/Revit2027/SheetMerge/placeholder.txt" -Value "The Revit 2027 edition is built locally with tools/build-installer.ps1 (needs the .NET 10 SDK)." -Encoding utf8
+          Get-ChildItem -Recurse dist | Select-Object FullName, Length
+          # The installer only embeds editions for Revit versions it detects on the
+          # build machine. The runner has no Revit, so present a stub folder for each
+          # edition that was built; on the end user's PC the check runs for real.
+          foreach ($year in 2023, 2024, 2025, 2026) {
+            if (Test-Path "dist/Revit$year/SheetMerge/SheetMerge.Revit$year.dll") {
+              New-Item -ItemType Directory -Force -Path "C:\Program Files\Autodesk\Revit $year" | Out-Null
+              New-Item -ItemType File -Force -Path "C:\Program Files\Autodesk\Revit $year\Revit.exe" | Out-Null
+            }
+          }
 
       - name: Install Inno Setup
         shell: pwsh
@@ -117,7 +148,7 @@ jobs:
           $notesLines = @(
             "SheetMerge 1.0.0 installer (SheetMerge-Setup-1.0.0.exe).",
             "",
-            "Installs the SheetMerge Revit add-in (Revit 2026 edition built by CI) and the AutoCAD merge plug-in (AutoCAD 2025+ / .NET 8 flavour). The installer detects your Revit version and only registers the add-in there.",
+            "Installs the SheetMerge Revit add-in for Revit 2023, 2024, 2025 and 2026 (whichever editions CI built - see the release notes) plus the AutoCAD merge plug-in (net48 for AutoCAD 2023-2024, net8 for AutoCAD 2025+). The installer detects your Revit version and only registers the add-in there.",
             "",
             "Requirements: Revit 2026, AutoCAD 2023 or later (full version, not LT - the headless merge step needs the AutoCAD .NET API).",
             "",
@@ -129,6 +160,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $exe --clobber --repo $env:GITHUB_REPOSITORY
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
+            gh release edit $tag --notes $notes --repo $env:GITHUB_REPOSITORY | Out-Null
           } else {
             gh release create $tag $exe --title "SheetMerge 1.0.0" --notes $notes --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }

@@ -17,13 +17,33 @@
   <PropertyGroup>
     <AutoCADSchemaVersion Condition="'$(AutoCADSchemaVersion)' == ''">2023</AutoCADSchemaVersion>
     <AutoCad2023Path Condition="'$(AutoCad2023Path)' == ''">C:\Program Files\Autodesk\AutoCAD 2023</AutoCad2023Path>
+    <AutoCadNuGetVersion Condition="'$(AutoCadNuGetVersion)' == ''">2023.*</AutoCadNuGetVersion>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\SheetMerge.Core\SheetMerge.Core.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
+  <!-- CI ONLY: when UseNuGetApi=true (GitHub Actions, no local Autodesk install), the
+       Autodesk API assemblies come from community NuGet packages instead of a local
+       install. Local builds are unchanged (default HintPath references below). -->
+  <ItemGroup Condition="'$(UseNuGetApi)' == 'true'">
+    <PackageReference Include="Chuongmep.Acad.Api.acdbmgd" Version="$(AutoCadNuGetVersion)">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+    <PackageReference Include="Chuongmep.Acad.Api.acmgd" Version="$(AutoCadNuGetVersion)">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+    <PackageReference Include="Chuongmep.Acad.Api.accoremgd" Version="$(AutoCadNuGetVersion)">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+    <PackageReference Include="Chuongmep.Acad.Api.AdWindows" Version="$(AutoCadNuGetVersion)">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseNuGetApi)' != 'true'">
     <Reference Include="AcDbMgd">
       <HintPath>$(AutoCad2023Path)\AcDbMgd.dll</HintPath>
       <Private>false</Private>
