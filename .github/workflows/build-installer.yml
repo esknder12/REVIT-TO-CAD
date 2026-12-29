@@ -56,6 +56,12 @@ jobs:
           Copy-Item "src/SheetMerge.Revit2026/bin/Release/net8.0-windows/SheetMerge.Core.dll" "$stage/"
           Copy-Item "src/SheetMerge.AutoCAD2025/bin/Release/net8.0-windows/SheetMerge.AutoCAD.dll" "$stage/AutoCAD/net8/"
           Copy-Item "src/SheetMerge.AutoCAD2025/bin/Release/net8.0-windows/SheetMerge.Core.dll" "$stage/AutoCAD/net8/"
+          # Inno requires every [Files] Source folder to exist at compile time,
+          # even when its runtime Check: excludes it. Create empty placeholders
+          # for editions this CI build does not stage.
+          foreach ($year in 2023, 2024, 2025, 2027) {
+            New-Item -ItemType Directory -Force -Path "dist/Revit$year/SheetMerge" | Out-Null
+          }
           Get-ChildItem -Recurse $stage | Select-Object FullName, Length
           # The installer script only embeds editions for Revit versions it detects
           # on the build machine. The runner has no Revit, so present a stub folder
@@ -73,8 +79,12 @@ jobs:
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
           if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after choco install innosetup" }
-          & $iscc "installer\SheetMerge.iss"
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compile failed with exit code $LASTEXITCODE" }
+          $isccOutput = & $iscc "installer\SheetMerge.iss" 2>&1
+          $isccOutput | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) {
+            $isccOutput | ForEach-Object { Write-Output "::error::$_" }
+            throw "Inno Setup compile failed with exit code $LASTEXITCODE"
+          }
           $exe = Get-Item "dist/installer/SheetMerge-Setup-1.0.0.exe"
           if (-not $exe) { throw "Installer EXE was not produced" }
           Write-Host "Produced $($exe.FullName) ($([math]::Round($exe.Length/1MB,2)) MB)"

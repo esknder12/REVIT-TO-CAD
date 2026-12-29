@@ -111,6 +111,12 @@ if (-not $iscc) {
 Write-Host "    Found: $iscc"
 
 # --- 3. Compile the installer EXE ---------------------------------------------
+# Inno requires every [Files] Source folder in SheetMerge.iss to exist at
+# compile time, even for Revit editions not built on this machine.
+foreach ($year in 2023, 2024, 2025, 2026, 2027) {
+    $dir = Join-Path $DistDir "Revit$year\SheetMerge"
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+}
 Write-Host "`n[3/3] Compiling $ExeName ..."
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 if (Test-Path $ExePath) { Remove-Item $ExePath -Force }
