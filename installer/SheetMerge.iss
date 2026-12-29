@@ -4,7 +4,7 @@
 ; The installer only installs editions for Revit versions detected on the PC.
 
 #define MyAppName "SheetMerge"
-#define MyAppVersion "1.0.1"
+#define MyAppVersion "1.0.2"
 #define MyAppPublisher "SheetMerge"
 
 [Setup]
@@ -18,6 +18,7 @@ DisableDirPage=yes
 DefaultGroupName=SheetMerge
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist\installer
 OutputBaseFilename=SheetMerge-Setup-{#MyAppVersion}
 Compression=lzma2
@@ -28,14 +29,19 @@ WizardStyle=modern
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Code]
-function RevitInstalled(Year: string): Boolean;
-var Dir: string;
+var AnyEditionInstalled: Boolean;
+
+function RevitExeFound(Root: string; Year: string): Boolean;
 begin
-  Dir := ExpandConstant('{commonpf}') + '\Autodesk\Revit ' + Year;
-  if FileExists(Dir + '\Revit.exe') then
-    Result := True
-  else
-    Result := DirExists(Dir);
+  Result := FileExists(Root + '\Autodesk\Revit ' + Year + '\Revit.exe') or
+            DirExists(Root + '\Autodesk\Revit ' + Year);
+end;
+
+function RevitInstalled(Year: string): Boolean;
+begin
+  Result := RevitExeFound(ExpandConstant('{commonpf}'), Year) or
+            RevitExeFound(ExpandConstant('{commonpf32}'), Year) or
+            RevitExeFound('D:\Program Files', Year);
 end;
 
 function WriteAddin(Year: string; AssemblyPath: string): Boolean;
@@ -65,13 +71,21 @@ begin
   if CurStep = ssPostInstall then
   begin
     Root := ExpandConstant('{userappdata}') + '\SheetMerge';
-    if RevitInstalled('2023') and FileExists(Root + '\Revit2023\SheetMerge.Revit2023.dll') then WriteAddin('2023', Root + '\Revit2023\SheetMerge.Revit2023.dll');
-    if RevitInstalled('2024') and FileExists(Root + '\Revit2024\SheetMerge.Revit2024.dll') then WriteAddin('2024', Root + '\Revit2024\SheetMerge.Revit2024.dll');
-    if RevitInstalled('2025') and FileExists(Root + '\Revit2025\SheetMerge.Revit2025.dll') then WriteAddin('2025', Root + '\Revit2025\SheetMerge.Revit2025.dll');
-    if RevitInstalled('2026') and FileExists(Root + '\Revit2026\SheetMerge.Revit2026.dll') then WriteAddin('2026', Root + '\Revit2026\SheetMerge.Revit2026.dll');
-    if RevitInstalled('2027') and FileExists(Root + '\Revit2027\SheetMerge.Revit2027.dll') then WriteAddin('2027', Root + '\Revit2027\SheetMerge.Revit2027.dll');
-    MsgBox('SheetMerge has been installed.' + #13#10 + #13#10 +
-      'Please close and reopen Revit - the SheetMerge ribbon tab appears after a restart.', mbInformation, MB_OK);
+    if RevitInstalled('2023') and FileExists(Root + '\Revit2023\SheetMerge.Revit2023.dll') then begin WriteAddin('2023', Root + '\Revit2023\SheetMerge.Revit2023.dll'); AnyEditionInstalled := True; end;
+    if RevitInstalled('2024') and FileExists(Root + '\Revit2024\SheetMerge.Revit2024.dll') then begin WriteAddin('2024', Root + '\Revit2024\SheetMerge.Revit2024.dll'); AnyEditionInstalled := True; end;
+    if RevitInstalled('2025') and FileExists(Root + '\Revit2025\SheetMerge.Revit2025.dll') then begin WriteAddin('2025', Root + '\Revit2025\SheetMerge.Revit2025.dll'); AnyEditionInstalled := True; end;
+    if RevitInstalled('2026') and FileExists(Root + '\Revit2026\SheetMerge.Revit2026.dll') then begin WriteAddin('2026', Root + '\Revit2026\SheetMerge.Revit2026.dll'); AnyEditionInstalled := True; end;
+    if RevitInstalled('2027') and FileExists(Root + '\Revit2027\SheetMerge.Revit2027.dll') then begin WriteAddin('2027', Root + '\Revit2027\SheetMerge.Revit2027.dll'); AnyEditionInstalled := True; end;
+    if AnyEditionInstalled then
+    begin
+      MsgBox('SheetMerge was installed successfully.' + #13#10 + #13#10 +
+        'Please close and reopen Revit - the SheetMerge ribbon tab appears after a restart.', mbInformation, MB_OK);
+    end
+    else
+    begin
+      MsgBox('SheetMerge did NOT find a compatible Revit installation (2023-2027), so nothing was registered.' + #13#10 + #13#10 +
+        'Please screenshot this message and send it to the developer.', mbError, MB_OK);
+    end;
   end;
 end;
 
