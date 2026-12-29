@@ -50,6 +50,7 @@ namespace SheetMerge.AutoCAD.Shared
         public string ContentSource = "model";
         public int PaperEntityCount;
         public List<string> ModelEntityTypeNames = new List<string>();
+        public List<string> MeasuredTypeNames = new List<string>();
     }
 
     /// <summary>
@@ -184,6 +185,7 @@ namespace SheetMerge.AutoCAD.Shared
                 _inventories[entry.Index] = inventory;
                 Log.Info("DwgMerger: sheet " + entry.SheetNumber + " inventory: modelEntities=" + inventory.ModelExtents.EntityCount
                     + " types=[" + string.Join(", ", inventory.ModelEntityTypeNames.ToArray()) + "]"
+                    + " nestedTypes=[" + string.Join(", ", inventory.MeasuredTypeNames.ToArray()) + "]"
                     + " paperEntities=" + inventory.PaperEntityCount
                     + " contentSource=" + inventory.ContentSource + " block=" + inventory.ContentBlockName
                     + " extentsHas=" + inventory.ModelExtents.Has
@@ -1627,6 +1629,11 @@ namespace SheetMerge.AutoCAD.Shared
                 {
                     inventory.ContentSource = "header";
                 }
+                if (!inventory.ModelExtents.Has)
+                {
+                    try { DiscoverBlockContent(db, tr, inventory); }
+                    catch (Exception ex) { Log.Warn("DwgMerger: block content discovery failed (non-fatal): " + ex.Message); }
+                }
 
                 tr.Commit();
             }
@@ -1707,7 +1714,7 @@ namespace SheetMerge.AutoCAD.Shared
 
             if (TryManualExtents(entity, result)) return result;
 
-            if (depth >= 3 || tr == null) return result;
+            if (depth >= 6 || tr == null) return result;
             BlockReference blockRef = entity as BlockReference;
             if (blockRef == null) return result;
             try
@@ -1725,7 +1732,8 @@ namespace SheetMerge.AutoCAD.Shared
                     AddTransformed(result, subInfo, matrix);
                 }
             }
-            catch (Exception ex) { RecordExtentsError(inventory, ex); }
+            catch (Exception ex) { RecordExtentsError(inventory, ex); if (depth == 0) Log.Warn("DwgMerger: block content measurement had trouble (non-fatal): " + ex.Message); }
+            if (!result.Has) TryExplodeMeasure(entity, tr, depth, inventory, result);
             return result;
         }
 
@@ -2056,6 +2064,41 @@ namespace SheetMerge.AutoCAD.Shared
                 if (arc != null)
                 {
                     AddCircleBox(target, arc.Center, arc.Radius);
+                    return true;
+                }
+                Spline spline = entity as Spline;
+                if (spline != null)
+                {
+                    for (int i = 0; i < spline.NumberOfControlPoints; i++)
+                    {
+                        Point3d p = spline.GetControlPointAt(i);
+                        target.Add(p.X, p.Y, p.Z);
+                    }
+                    return spline.NumberOfControlPoints > 0;
+                }
+                Ellipse ellipse = entity as Ellipse;
+                if (ellipse != null)
+                {
+                    AddCircleBox(target, ellipse.Center, ellipse.MajorAxis.Length);
+                    return true;
+                }
+                MLine mline = entity as MLine;
+                if (mline != null)
+                {
+                    for (int i = 0; i < mline.NumberOfVertices; i++)
+                    {
+                        Point3d p = mline.GetVertexAt(i);
+                        target.Add(p.X, p.Y, p.Z);
+                    }
+                    return mline.NumberOfVertices > 0;
+                }
+                Solid solid = entity as Solid;
+                if (solid != null)
+                {
+                    target.Add(solid.Point1.X, solid.Point1.Y, solid.Point1.Z);
+                    target.Add(solid.Point2.X, solid.Point2.Y, solid.Point2.Z);
+                    target.Add(solid.Point3.X, solid.Point3.Y, solid.Point3.Z);
+                    target.Add(solid.Point4.X, solid.Point4.Y, solid.Point4.Z);
                     return true;
                 }
                 DBText text = entity as DBText;
