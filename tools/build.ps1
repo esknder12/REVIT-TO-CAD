@@ -169,15 +169,25 @@ foreach ($year in $allYears) {
     $stageRoot = Join-Path $RepoRoot "dist\Revit$year"
     $stagePayload = Join-Path $stageRoot "SheetMerge"
     New-Item -ItemType Directory -Force -Path $stagePayload | Out-Null
-    Copy-IfExists (Join-Path $binDir $dllName) (Join-Path $stagePayload $dllName)
-    Copy-IfExists (Join-Path $binDir "SheetMerge.Core.dll") (Join-Path $stagePayload "SheetMerge.Core.dll")
+    # Copy the complete build output (add-in DLL + SheetMerge.Core + dependency DLLs
+    # such as Microsoft.Win32.Registry.dll + .deps.json/.runtimeconfig.json). Copying
+    # only the two SheetMerge DLLs can make Revit fail to load the add-in (.NET 8).
+    foreach ($file in Get-ChildItem (Join-Path $binDir "*.dll"), (Join-Path $binDir "*.json") -ErrorAction SilentlyContinue) {
+        Copy-Item $file.FullName (Join-Path $stagePayload $file.Name) -Force
+    }
     if ($acadNet48Dll) {
-        Copy-IfExists $acadNet48Dll (Join-Path $stagePayload "AutoCAD\net48\SheetMerge.AutoCAD.dll")
-        Copy-IfExists $acadNet48Core (Join-Path $stagePayload "AutoCAD\net48\SheetMerge.Core.dll")
+        $acad48Dir = Split-Path $acadNet48Dll
+        New-Item -ItemType Directory -Force -Path (Join-Path $stagePayload "AutoCAD\net48") | Out-Null
+        foreach ($file in Get-ChildItem (Join-Path $acad48Dir "*.dll"), (Join-Path $acad48Dir "*.json") -ErrorAction SilentlyContinue) {
+            Copy-Item $file.FullName (Join-Path $stagePayload ("AutoCAD\net48\" + $file.Name)) -Force
+        }
     }
     if ($acadNet8Dll) {
-        Copy-IfExists $acadNet8Dll (Join-Path $stagePayload "AutoCAD\net8\SheetMerge.AutoCAD.dll")
-        Copy-IfExists $acadNet8Core (Join-Path $stagePayload "AutoCAD\net8\SheetMerge.Core.dll")
+        $acad8Dir = Split-Path $acadNet8Dll
+        New-Item -ItemType Directory -Force -Path (Join-Path $stagePayload "AutoCAD\net8") | Out-Null
+        foreach ($file in Get-ChildItem (Join-Path $acad8Dir "*.dll"), (Join-Path $acad8Dir "*.json") -ErrorAction SilentlyContinue) {
+            Copy-Item $file.FullName (Join-Path $stagePayload ("AutoCAD\net8\" + $file.Name)) -Force
+        }
     }
 
     if ($Install) {

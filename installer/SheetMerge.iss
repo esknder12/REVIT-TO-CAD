@@ -4,7 +4,7 @@
 ; The installer only installs editions for Revit versions detected on the PC.
 
 #define MyAppName "SheetMerge"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppPublisher "SheetMerge"
 
 [Setup]
@@ -70,6 +70,8 @@ begin
     if RevitInstalled('2025') and FileExists(Root + '\Revit2025\SheetMerge.Revit2025.dll') then WriteAddin('2025', Root + '\Revit2025\SheetMerge.Revit2025.dll');
     if RevitInstalled('2026') and FileExists(Root + '\Revit2026\SheetMerge.Revit2026.dll') then WriteAddin('2026', Root + '\Revit2026\SheetMerge.Revit2026.dll');
     if RevitInstalled('2027') and FileExists(Root + '\Revit2027\SheetMerge.Revit2027.dll') then WriteAddin('2027', Root + '\Revit2027\SheetMerge.Revit2027.dll');
+    MsgBox('SheetMerge has been installed.' + #13#10 + #13#10 +
+      'Please close and reopen Revit - the SheetMerge ribbon tab appears after a restart.', mbInformation, MB_OK);
   end;
 end;
 
