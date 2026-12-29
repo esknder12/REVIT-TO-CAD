@@ -87,7 +87,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             # Only error-matching lines become annotations (output can be hundreds
             # of lines and GitHub caps stored annotations per check run).
-            $isccOutput | Where-Object { "$_" -match '(?i)error' } | ForEach-Object { Write-Output "::error::installer: $_" }
+            for ($i = 0; $i -lt $isccOutput.Count; $i++) {
+              if ("$($isccOutput[$i])" -match '(?i)error') {
+                Write-Output "::error::installer: $($isccOutput[$i])"
+                if ($i + 1 -lt $isccOutput.Count) { Write-Output "::error::installer: $($isccOutput[$i+1])" }
+              }
+            }
             throw "Inno Setup compile failed with exit code $LASTEXITCODE"
           }
           $exe = Get-Item "dist/installer/SheetMerge-Setup-1.0.0.exe"

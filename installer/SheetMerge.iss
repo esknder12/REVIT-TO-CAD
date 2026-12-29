@@ -76,7 +76,7 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var Year: string;
 begin
-  if CurUninstallStep = usUninstalled then
+  if CurUninstallStep = usPostUninstall then
   begin
     Year := '2023'; DelTree(ExpandConstant('{userappdata}') + '\Autodesk\Revit\Addins\' + Year + '\SheetMerge.addin', False, True, False);
     Year := '2024'; DelTree(ExpandConstant('{userappdata}') + '\Autodesk\Revit\Addins\' + Year + '\SheetMerge.addin', False, True, False);
