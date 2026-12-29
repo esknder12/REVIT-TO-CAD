@@ -4,7 +4,7 @@
 ; The installer only installs editions for Revit versions detected on the PC.
 
 #define MyAppName "SheetMerge"
-#define MyAppVersion "1.0.3"
+#define MyAppVersion "1.0.4"
 #define MyAppPublisher "SheetMerge"
 
 [Setup]

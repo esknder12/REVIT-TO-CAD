@@ -45,6 +45,7 @@ namespace SheetMerge.AutoCAD.Shared
         public List<string> XrefBlocks = new List<string>();
         public List<string> LayoutNames = new List<string>();
         public ExtentInfo ModelExtents = new ExtentInfo();
+        public string ExtentsError;
     }
 
     /// <summary>
@@ -173,7 +174,8 @@ namespace SheetMerge.AutoCAD.Shared
                 }
                 if (!inventory.ModelExtents.Has)
                 {
-                    outcome.Error = "Exported DWG has no model space content to merge.";
+                    outcome.Error = "Exported DWG has no model space content to merge (" + inventory.ModelExtents.EntityCount + " model entities found"
+                        + (string.IsNullOrEmpty(inventory.ExtentsError) ? string.Empty : "; extents could not be read: " + inventory.ExtentsError) + ").";
                     continue;
                 }
                 if (Math.Abs(inventory.ModelExtents.MinX) > 1e7 || Math.Abs(inventory.ModelExtents.MinY) > 1e7)
@@ -1445,8 +1447,20 @@ namespace SheetMerge.AutoCAD.Shared
                 for (int i = 0; i < layouts.Count; i++) inventory.LayoutNames.Add(layouts[i].Name);
 
                 // Model extents + raster image inventory.
+                Database previousWorkingDatabase = null;
                 try
                 {
+                    // Entities in a side database often refuse GeometricExtents
+                    // unless their database is the working database. Revit sheet
+                    // exports are mostly block references, so without this switch
+                    // every tile measures as empty.
+                    try
+                    {
+                        previousWorkingDatabase = HostApplicationServices.WorkingDatabase;
+                        HostApplicationServices.WorkingDatabase = db;
+                    }
+                    catch { previousWorkingDatabase = null; }
+
                     ObjectId modelId = ModelSpaceId(tr, db);
                     BlockTableRecord model = tr.GetObject(modelId, OpenMode.ForRead) as BlockTableRecord;
                     if (model != null)
@@ -1457,13 +1471,7 @@ namespace SheetMerge.AutoCAD.Shared
                             try { entity = tr.GetObject(id, OpenMode.ForRead) as Entity; } catch { }
                             if (entity == null) continue;
                             inventory.ModelExtents.EntityCount++;
-                            try
-                            {
-                                Extents3d ext = entity.GeometricExtents;
-                                inventory.ModelExtents.Add(ext.MinPoint.X, ext.MinPoint.Y, ext.MinPoint.Z);
-                                inventory.ModelExtents.Add(ext.MaxPoint.X, ext.MaxPoint.Y, ext.MaxPoint.Z);
-                            }
-                            catch { }
+                            ReadEntityExtents(entity, inventory);
                             RasterImage raster = entity as RasterImage;
                             if (raster != null)
                             {
@@ -1484,6 +1492,10 @@ namespace SheetMerge.AutoCAD.Shared
                 catch (Exception ex)
                 {
                     Log.Warn("DwgMerger: model inventory failed (non-fatal): " + ex.Message);
+                }
+                finally
+                {
+                    try { if (previousWorkingDatabase != null) HostApplicationServices.WorkingDatabase = previousWorkingDatabase; } catch { }
                 }
 
                 tr.Commit();
@@ -1511,6 +1523,31 @@ namespace SheetMerge.AutoCAD.Shared
             }
             catch { }
             return ObjectId.Null;
+        }
+
+        private static void ReadEntityExtents(Entity entity, SheetInventory inventory)
+        {
+            try
+            {
+                Extents3d ext = entity.GeometricExtents;
+                inventory.ModelExtents.Add(ext.MinPoint.X, ext.MinPoint.Y, ext.MinPoint.Z);
+                inventory.ModelExtents.Add(ext.MaxPoint.X, ext.MaxPoint.Y, ext.MaxPoint.Z);
+                return;
+            }
+            catch (Exception ex)
+            {
+                if (string.IsNullOrEmpty(inventory.ExtentsError)) inventory.ExtentsError = ex.Message;
+            }
+            try
+            {
+                Extents3d bounds = entity.Bounds;
+                inventory.ModelExtents.Add(bounds.MinPoint.X, bounds.MinPoint.Y, bounds.MinPoint.Z);
+                inventory.ModelExtents.Add(bounds.MaxPoint.X, bounds.MaxPoint.Y, bounds.MaxPoint.Z);
+            }
+            catch (Exception ex)
+            {
+                if (string.IsNullOrEmpty(inventory.ExtentsError)) inventory.ExtentsError = ex.Message;
+            }
         }
 
         private static void AddDistinct(List<string> list, string value)
