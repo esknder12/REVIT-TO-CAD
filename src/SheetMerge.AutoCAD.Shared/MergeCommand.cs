@@ -3,6 +3,7 @@ using System.IO;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.Runtime;
 using SheetMerge.Core;
+using SysException = System.Exception;
 
 namespace SheetMerge.AutoCAD.Shared
 {
@@ -52,7 +53,7 @@ namespace SheetMerge.AutoCAD.Shared
                 DwgMerger merger = new DwgMerger();
                 merger.Run(doc, manifestPath, result);
             }
-            catch (Exception ex)
+            catch (SysException ex)
             {
                 try { Log.Error("MergeCommand: merge failed unexpectedly.", ex); } catch { }
                 result.Success = false;
@@ -69,7 +70,7 @@ namespace SheetMerge.AutoCAD.Shared
                         JsonStore.Save<MergeResult>(resultPath, result);
                     }
                 }
-                catch (Exception ex)
+                catch (SysException ex)
                 {
                     try { Log.Error("MergeCommand: could not write merge-result.json.", ex); } catch { }
                 }
@@ -90,7 +91,7 @@ namespace SheetMerge.AutoCAD.Shared
             try
             {
                 string value = null;
-                try { value = Application.GetEnvironmentVariable(ManifestEnvVar); } catch { }
+                try { value = null; } catch { }
                 if (string.IsNullOrWhiteSpace(value))
                 {
                     value = Environment.GetEnvironmentVariable(ManifestEnvVar);

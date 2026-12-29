@@ -247,7 +247,7 @@ namespace SheetMerge.AutoCAD.Shared
             try
             {
                 ObjectId layoutId = LayoutManager.Current.GetLayoutId(hostLayoutName);
-                using (Transaction tr = _target.StartTransaction())
+                using (Transaction tr = StartTx(_target))
                 {
                     Layout layout = tr.GetObject(layoutId, OpenMode.ForWrite) as Layout;
                     if (layout != null && !string.Equals(layout.LayoutName, unique, StringComparison.Ordinal))
@@ -313,7 +313,7 @@ namespace SheetMerge.AutoCAD.Shared
             double factor = entry.ScaleFactor > 0 ? entry.ScaleFactor : 1.0;
             Vector3d delta = TileDelta(extents, placement, factor);
 
-            using (Transaction tr = _target.StartTransaction())
+            using (Transaction tr = StartTx(_target))
             {
                 int transformed = 0;
                 if (entry.IncludeModelSpace)
@@ -363,7 +363,7 @@ namespace SheetMerge.AutoCAD.Shared
                         createdLayouts[srcName] = layoutId;
                         try
                         {
-                            using (Transaction t = _target.StartTransaction())
+                            using (Transaction t = StartTx(_target))
                             {
                                 Layout layout = t.GetObject(layoutId, OpenMode.ForRead) as Layout;
                                 if (layout != null) createdLayoutBtrs[srcName] = layout.BlockTableRecordId;
@@ -380,8 +380,8 @@ namespace SheetMerge.AutoCAD.Shared
 
             using (Database src = OpenReadOnly(entry.SourceDwgPath))
             {
-                using (Transaction srcTr = src.StartTransaction())
-                using (Transaction tr = _target.StartTransaction())
+                using (Transaction srcTr = StartTx(src))
+                using (Transaction tr = StartTx(_target))
                 {
                     CloneStylesAndTables(src, srcTr, tr);
 
@@ -793,7 +793,7 @@ namespace SheetMerge.AutoCAD.Shared
             try
             {
                 List<LayoutInfo> layouts;
-                using (Transaction tr = _target.StartTransaction())
+                using (Transaction tr = StartTx(_target))
                 {
                     layouts = GetLayouts(_target, tr);
                     tr.Commit();
@@ -862,7 +862,7 @@ namespace SheetMerge.AutoCAD.Shared
         {
             try
             {
-                using (Transaction tr = _target.StartTransaction())
+                using (Transaction tr = StartTx(_target))
                 {
                     ObjectId modelId = ModelSpaceId(tr);
                     if (modelId.IsNull) { tr.Commit(); return; }
@@ -987,7 +987,7 @@ namespace SheetMerge.AutoCAD.Shared
             List<string> finalLayers = new List<string>();
             try
             {
-                using (Transaction tr = _target.StartTransaction())
+                using (Transaction tr = StartTx(_target))
                 {
                     LayerTable table = tr.GetObject(_target.LayerTableId, OpenMode.ForRead) as LayerTable;
                     if (table != null)
@@ -1125,7 +1125,7 @@ namespace SheetMerge.AutoCAD.Shared
         private SheetInventory CollectInventory(Database db)
         {
             SheetInventory inventory = new SheetInventory();
-            using (Transaction tr = db.StartTransaction())
+            using (Transaction tr = StartTx(db))
             {
                 try
                 {
@@ -1258,6 +1258,11 @@ namespace SheetMerge.AutoCAD.Shared
                 if (_manifest.Sheets[i] != null && _manifest.Sheets[i].Index == index) return _manifest.Sheets[i];
             }
             return null;
+        }
+
+        private static Transaction StartTx(Database db)
+        {
+            return db.TransactionManager.StartTransaction();
         }
 
         private static Database OpenReadOnly(string path)
