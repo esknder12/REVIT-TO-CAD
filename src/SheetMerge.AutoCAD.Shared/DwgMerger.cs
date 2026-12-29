@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
@@ -554,7 +555,7 @@ namespace SheetMerge.AutoCAD.Shared
                 for (int i = 0; i < srcIds.Count; i++)
                 {
                     ObjectId newId;
-                    try { newId = mapping[srcIds[i]]; } catch { continue; }
+                    try { newId = mapping[srcIds[i]].ValueId; } catch { continue; }
                     if (newId.IsNull) continue;
                     try
                     {
@@ -683,8 +684,19 @@ namespace SheetMerge.AutoCAD.Shared
         {
             try
             {
-                LayoutManager.Current.AddLayout(name);
-                return LayoutManager.Current.GetLayoutId(name);
+                object manager = LayoutManager.Current;
+                string[] candidateMethods = new string[] { "CreateLayout", "AddLayout" };
+                for (int i = 0; i < candidateMethods.Length; i++)
+                {
+                    MethodInfo method = FindStringMethod(manager.GetType(), candidateMethods[i]);
+                    if (method != null)
+                    {
+                        method.Invoke(manager, new object[] { name });
+                        return LayoutManager.Current.GetLayoutId(name);
+                    }
+                }
+                Log.Warn("DwgMerger: no layout creation method (CreateLayout/AddLayout) was found on LayoutManager; layout '" + name + "' was not created.");
+                return ObjectId.Null;
             }
             catch (Exception ex)
             {
@@ -693,22 +705,132 @@ namespace SheetMerge.AutoCAD.Shared
             }
         }
 
+        private static MethodInfo FindStringMethod(Type type, string name)
+        {
+            MethodInfo[] methods = type.GetMethods(BindingFlags.Public | BindingFlags.Instance);
+            for (int i = 0; i < methods.Length; i++)
+            {
+                if (!string.Equals(methods[i].Name, name, StringComparison.Ordinal)) continue;
+                ParameterInfo[] parameters = methods[i].GetParameters();
+                if (parameters.Length == 1 && parameters[0].ParameterType == typeof(string)) return methods[i];
+            }
+            return null;
+        }
+
         private static void CopyPageSetup(Layout srcLayout, Layout dstLayout)
         {
-            // Each property is copied in its own guard: page-setup fields differ between
-            // AutoCAD versions and media names, and one rejected value must not lose the rest.
-            TrySet(delegate { dstLayout.TabOrder = srcLayout.TabOrder; });
-            TrySet(delegate { if (!string.IsNullOrEmpty(srcLayout.CanonicalMediaName)) dstLayout.CanonicalMediaName = srcLayout.CanonicalMediaName; });
-            TrySet(delegate { if (!string.IsNullOrEmpty(srcLayout.PaperSize)) dstLayout.PaperSize = srcLayout.PaperSize; });
-            TrySet(delegate { dstLayout.PaperUnits = srcLayout.PaperUnits; });
-            TrySet(delegate { dstLayout.PlotArea = srcLayout.PlotArea; });
-            TrySet(delegate { dstLayout.PlotCentered = srcLayout.PlotCentered; });
-            TrySet(delegate { dstLayout.PlotRotation = srcLayout.PlotRotation; });
-            TrySet(delegate { if (!string.IsNullOrEmpty(srcLayout.PlotStyleTable)) dstLayout.PlotStyleTable = srcLayout.PlotStyleTable; });
-            TrySet(delegate { dstLayout.PlotType = srcLayout.PlotType; });
-            TrySet(delegate { dstLayout.ScaleToFit = srcLayout.ScaleToFit; });
-            TrySet(delegate { dstLayout.PlotOrigin = srcLayout.PlotOrigin; });
-            TrySet(delegate { dstLayout.PlotWindowArea = srcLayout.PlotWindowArea; });
+            // Page-setup members differ between AutoCAD versions (some are read-only
+            // properties, others methods), so copy by reflection: every item is
+            // attempted independently and failures are ignored.
+            string[] propertyNames = new string[]
+            {
+                "TabOrder", "PlotArea", "PlotCentered", "PlotRotation", "PlotStyleTable",
+                "PlotType", "ScaleToFit", "PlotOrigin", "PlotWindowArea"
+            };
+            for (int i = 0; i < propertyNames.Length; i++)
+            {
+                CopyProperty(srcLayout, dstLayout, propertyNames[i]);
+            }
+
+            object paperSize = GetPropertyValue(srcLayout, "PaperSize");
+            if (paperSize != null)
+            {
+                if (!SetPropertyValue(dstLayout, "PaperSize", paperSize))
+                {
+                    CallMethod(dstLayout, "SetPaperSize", new object[] { paperSize });
+                }
+            }
+
+            object mediaName = GetPropertyValue(srcLayout, "CanonicalMediaName");
+            if (mediaName != null)
+            {
+                object paperUnits = GetPropertyValue(srcLayout, "PaperUnits");
+                if (paperUnits == null)
+                {
+                    MethodInfo unitsMethod = FindParameterlessMethod(srcLayout.GetType(), "PaperUnits");
+                    if (unitsMethod != null)
+                    {
+                        try { paperUnits = unitsMethod.Invoke(srcLayout, null); }
+                        catch { paperUnits = null; }
+                    }
+                }
+                bool called = false;
+                if (paperUnits != null)
+                {
+                    called = CallMethod(dstLayout, "SetCanonicalMediaName", new object[] { mediaName, paperUnits });
+                }
+                if (!called)
+                {
+                    CallMethod(dstLayout, "SetCanonicalMediaName", new object[] { mediaName });
+                }
+            }
+        }
+
+        private static MethodInfo FindParameterlessMethod(Type type, string name)
+        {
+            MethodInfo[] methods = type.GetMethods(BindingFlags.Public | BindingFlags.Instance);
+            for (int i = 0; i < methods.Length; i++)
+            {
+                if (string.Equals(methods[i].Name, name, StringComparison.Ordinal) && methods[i].GetParameters().Length == 0 && methods[i].ReturnType != typeof(void))
+                {
+                    return methods[i];
+                }
+            }
+            return null;
+        }
+
+        private static object GetPropertyValue(object target, string propertyName)
+        {
+            try
+            {
+                PropertyInfo property = target.GetType().GetProperty(propertyName, BindingFlags.Public | BindingFlags.Instance);
+                if (property == null || !property.CanRead) return null;
+                return property.GetValue(target, null);
+            }
+            catch { return null; }
+        }
+
+        private static bool SetPropertyValue(object target, string propertyName, object value)
+        {
+            try
+            {
+                PropertyInfo property = target.GetType().GetProperty(propertyName, BindingFlags.Public | BindingFlags.Instance);
+                if (property == null || !property.CanWrite) return false;
+                if (value != null && !property.PropertyType.IsInstanceOfType(value)) return false;
+                property.SetValue(target, value, null);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static void CopyProperty(object src, object dst, string propertyName)
+        {
+            object value = GetPropertyValue(src, propertyName);
+            if (value != null) SetPropertyValue(dst, propertyName, value);
+        }
+
+        private static bool CallMethod(object target, string methodName, object[] args)
+        {
+            try
+            {
+                MethodInfo[] methods = target.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance);
+                for (int i = 0; i < methods.Length; i++)
+                {
+                    if (!string.Equals(methods[i].Name, methodName, StringComparison.Ordinal)) continue;
+                    ParameterInfo[] parameters = methods[i].GetParameters();
+                    if (parameters.Length != args.Length) continue;
+                    bool compatible = true;
+                    for (int a = 0; a < args.Length; a++)
+                    {
+                        if (args[a] != null && !parameters[a].ParameterType.IsInstanceOfType(args[a])) { compatible = false; break; }
+                    }
+                    if (!compatible) continue;
+                    methods[i].Invoke(target, args);
+                    return true;
+                }
+            }
+            catch { }
+            return false;
         }
 
         private static void TrySet(Action action)
@@ -740,7 +862,8 @@ namespace SheetMerge.AutoCAD.Shared
             {
                 foreach (DictionaryEntry entry in mapping)
                 {
-                    ObjectId newId = (ObjectId)entry.Value;
+                    IdPair pair = (IdPair)entry.Value;
+                    ObjectId newId = pair.ValueId;
                     if (newId.IsNull) continue;
                     try
                     {
