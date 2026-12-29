@@ -1949,12 +1949,6 @@ namespace SheetMerge.AutoCAD.Shared
                     AddCircleBox(target, arc.Center, arc.Radius);
                     return true;
                 }
-                Autodesk.AutoCAD.DatabaseServices.Point pointEntity = entity as Autodesk.AutoCAD.DatabaseServices.Point;
-                if (pointEntity != null)
-                {
-                    target.Add(pointEntity.Position.X, pointEntity.Position.Y, pointEntity.Position.Z);
-                    return true;
-                }
                 DBText text = entity as DBText;
                 if (text != null)
                 {
