@@ -182,6 +182,7 @@ namespace SheetMerge.Revit.Shared
 
                 // ---- Stage 3: verify + report ----
                 RaiseStage(RunStage.VerifyingAndSaving, 0, 1);
+                result.ElapsedSeconds = stopwatch.Elapsed.TotalSeconds;
                 FinaliseResult(request, entries, result, workspace);
 
                 bool fullSuccess = !result.Cancelled
@@ -369,7 +370,14 @@ namespace SheetMerge.Revit.Shared
             MergeResult mergeResult = MergeProcessRunner.ReadResult(manifestPath);
             if (mergeResult == null)
             {
-                result.GeneralWarnings.Add("The AutoCAD merge did not produce a result (" + processResult.Error + ") Merge log kept at '" + Path.Combine(workspace, "accoreconsole.log") + "'. Separate DWGs were exported instead.");
+                string detail = !string.IsNullOrEmpty(processResult.Error)
+                    ? processResult.Error
+                    : "AutoCAD core console exited (code " + processResult.ExitCode + ") without running the merge command.";
+                string tail = LastLogLine(processResult.LogTail);
+                Log.Error("ExportOrchestrator: merge produced no result. exit=" + processResult.ExitCode + " detail=" + detail + " lastConsoleLine=" + tail);
+                result.GeneralWarnings.Add("The AutoCAD merge did not produce a result. " + detail
+                    + (string.IsNullOrEmpty(tail) ? string.Empty : " Last console output: " + tail)
+                    + " Merge log kept at '" + Path.Combine(workspace, "accoreconsole.log") + "'. Separate DWGs were exported instead.");
                 return null;
             }
             if (!string.IsNullOrEmpty(processResult.Error) && !mergeResult.Success)
@@ -377,6 +385,20 @@ namespace SheetMerge.Revit.Shared
                 result.GeneralWarnings.Add(processResult.Error);
             }
             return mergeResult;
+        }
+
+        private static string LastLogLine(string logTail)
+        {
+            if (string.IsNullOrEmpty(logTail)) return string.Empty;
+            string[] lines = logTail.Split(new string[] { "\r\n", "\n", "\r" }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = lines.Length - 1; i >= 0; i--)
+            {
+                string line = (lines[i] ?? string.Empty).Trim();
+                if (line.Length == 0) continue;
+                if (line.Length > 220) line = line.Substring(line.Length - 220);
+                return line;
+            }
+            return string.Empty;
         }
 
         private string PrepareHostDwg(List<SheetManifestEntry> entries, string workspace)

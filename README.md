@@ -38,7 +38,7 @@ the same layers and colours as a normal Revit DWG export.
 | Operating system | Windows 10/11 64-bit |
 | Internet | Not needed at runtime — SheetMerge works fully offline |
 
-## Get the EXE — `SheetMerge-Setup-1.0.2.exe`
+## Get the EXE — `SheetMerge-Setup-1.0.3.exe`
 
 The setup EXE has to be compiled on Windows (it bundles builds made against your
 installed Revit/AutoCAD). One command on a PC with Revit + AutoCAD installed does
@@ -48,7 +48,7 @@ everything — build the add-ins, fetch Inno Setup if needed, compile the instal
 powershell -ExecutionPolicy Bypass -File tools\build-installer.ps1
 ```
 
-Result: **`dist\installer\SheetMerge-Setup-1.0.2.exe`** — a single file you can send
+Result: **`dist\installer\SheetMerge-Setup-1.0.3.exe`** — a single file you can send
 to users. Double-clicking it installs SheetMerge for every Revit version found on
 that PC (restart Revit afterwards).
 
@@ -60,7 +60,7 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Install
 
 **Or get the EXE from GitHub Actions (no local build):** the
 `Build SheetMerge EXE` workflow (.github/workflows/build-installer.yml) builds on a
-Windows runner and publishes `SheetMerge-Setup-1.0.2.exe` (~2 MB) as a [GitHub Release asset](https://github.com/esknder12/REVIT-TO-CAD/releases/tag/v1.0.2) — direct download: https://github.com/esknder12/REVIT-TO-CAD/releases/download/v1.0.2/SheetMerge-Setup-1.0.2.exe (also kept as a workflow artifact)
+Windows runner and publishes `SheetMerge-Setup-1.0.3.exe` (~2 MB) as a [GitHub Release asset](https://github.com/esknder12/REVIT-TO-CAD/releases/tag/v1.0.3) — direct download: https://github.com/esknder12/REVIT-TO-CAD/releases/download/v1.0.3/SheetMerge-Setup-1.0.3.exe (also kept as a workflow artifact)
 (open the run → Artifacts). That CI build contains the **Revit 2026** edition compiled
 against NuGet API assemblies; use the local script above to build every Revit version
 you have installed.
@@ -71,7 +71,7 @@ Manual alternative: run `tools\build.ps1` (staging only), then open
 ## Install (end users)
 
 1. Close Revit and AutoCAD.
-2. Run `SheetMerge-Setup-1.0.2.exe` (built by the developer — see below), **or** use the
+2. Run `SheetMerge-Setup-1.0.3.exe` (built by the developer — see below), **or** use the
    developer install: `powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Install`.
 3. Start Revit. A **SheetMerge** ribbon tab appears next to the Add-Ins tab.
 4. Click **SheetMerge** on the ribbon, pick sheets, check the preview, click Export.

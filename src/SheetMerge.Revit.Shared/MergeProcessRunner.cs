@@ -190,6 +190,7 @@ namespace SheetMerge.Revit.Shared
         private static void WriteScript(string scriptPath, string pluginDllPath, string manifestPath)
         {
             StringBuilder sb = new StringBuilder();
+            sb.Append("(setvar \"SECURELOAD\" 0)").Append(Environment.NewLine);
             sb.Append("(setenv \"SHEETMERGE_MANIFEST\" \"").Append(EscapeForLisp(manifestPath)).Append("\")").Append(Environment.NewLine);
             sb.Append("NETLOAD").Append(Environment.NewLine);
             sb.Append(pluginDllPath).Append(Environment.NewLine);

@@ -61,7 +61,7 @@ namespace SheetMerge.Revit.Shared
                 Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
                 Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
             };
-            int[] years = new int[] { 2026, 2025, 2024, 2023 };
+            int[] years = new int[] { 2027, 2026, 2025, 2024, 2023 };
             for (int r = 0; r < roots.Length; r++)
             {
                 if (string.IsNullOrEmpty(roots[r])) continue;

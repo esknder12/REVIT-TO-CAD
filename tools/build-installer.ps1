@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Builds the SheetMerge installer EXE in one command:
-    dist\installer\SheetMerge-Setup-1.0.2.exe
+    dist\installer\SheetMerge-Setup-1.0.3.exe
 
 .DESCRIPTION
   Steps (fully automatic):
@@ -43,7 +43,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $DistDir = Join-Path $RepoRoot "dist"
 $InstallerScript = Join-Path $RepoRoot "installer\SheetMerge.iss"
 $OutputDir = Join-Path $DistDir "installer"
-$ExeName = "SheetMerge-Setup-1.0.2.exe"
+$ExeName = "SheetMerge-Setup-1.0.3.exe"
 $ExePath = Join-Path $OutputDir $ExeName
 
 function Find-Iscc {
