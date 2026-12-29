@@ -38,6 +38,29 @@ the same layers and colours as a normal Revit DWG export.
 | Operating system | Windows 10/11 64-bit |
 | Internet | Not needed at runtime — SheetMerge works fully offline |
 
+## Get the EXE — `SheetMerge-Setup-1.0.0.exe`
+
+The setup EXE has to be compiled on Windows (it bundles builds made against your
+installed Revit/AutoCAD). One command on a PC with Revit + AutoCAD installed does
+everything — build the add-ins, fetch Inno Setup if needed, compile the installer:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build-installer.ps1
+```
+
+Result: **`dist\installer\SheetMerge-Setup-1.0.0.exe`** — a single file you can send
+to users. Double-clicking it installs SheetMerge for every Revit version found on
+that PC (restart Revit afterwards).
+
+Just want it on your own PC, no EXE? Skip the installer step:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Install
+```
+
+Manual alternative: run `tools\build.ps1` (staging only), then open
+`installer\SheetMerge.iss` in Inno Setup 6 and compile.
+
 ## Install (end users)
 
 1. Close Revit and AutoCAD.
