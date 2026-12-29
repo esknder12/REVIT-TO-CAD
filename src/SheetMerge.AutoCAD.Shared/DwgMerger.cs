@@ -2066,39 +2066,10 @@ namespace SheetMerge.AutoCAD.Shared
                     AddCircleBox(target, arc.Center, arc.Radius);
                     return true;
                 }
-                Spline spline = entity as Spline;
-                if (spline != null)
-                {
-                    for (int i = 0; i < spline.NumberOfControlPoints; i++)
-                    {
-                        Point3d p = spline.GetControlPointAt(i);
-                        target.Add(p.X, p.Y, p.Z);
-                    }
-                    return spline.NumberOfControlPoints > 0;
-                }
                 Ellipse ellipse = entity as Ellipse;
                 if (ellipse != null)
                 {
                     AddCircleBox(target, ellipse.Center, ellipse.MajorAxis.Length);
-                    return true;
-                }
-                MLine mline = entity as MLine;
-                if (mline != null)
-                {
-                    for (int i = 0; i < mline.NumberOfVertices; i++)
-                    {
-                        Point3d p = mline.GetVertexAt(i);
-                        target.Add(p.X, p.Y, p.Z);
-                    }
-                    return mline.NumberOfVertices > 0;
-                }
-                Solid solid = entity as Solid;
-                if (solid != null)
-                {
-                    target.Add(solid.Point1.X, solid.Point1.Y, solid.Point1.Z);
-                    target.Add(solid.Point2.X, solid.Point2.Y, solid.Point2.Z);
-                    target.Add(solid.Point3.X, solid.Point3.Y, solid.Point3.Z);
-                    target.Add(solid.Point4.X, solid.Point4.Y, solid.Point4.Z);
                     return true;
                 }
                 DBText text = entity as DBText;
