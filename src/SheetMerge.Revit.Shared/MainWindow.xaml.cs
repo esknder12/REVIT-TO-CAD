@@ -302,7 +302,6 @@ namespace SheetMerge.Revit.Shared
                     if (row.IsChecked) checkedVisible++;
                 }
                 SelectAllCheck.IsChecked = visible > 0 && checkedVisible == visible;
-                SelectAllCheck.IsIndeterminate = visible > 0 && checkedVisible > 0 && checkedVisible < visible;
             }
             catch { }
             finally { _suppressSelectAll = false; }
@@ -379,7 +378,7 @@ namespace SheetMerge.Revit.Shared
                 if (dragged == null) dragged = _dragItem;
                 if (dragged == null) return;
 
-                Point position = e.GetPosition(SheetsList);
+                System.Windows.Point position = e.GetPosition(SheetsList);
                 int insertIndex = IndexFromPoint(position);
                 int oldIndex = _vm.AllSheets.IndexOf(dragged);
                 if (oldIndex < 0) return;
@@ -409,8 +408,8 @@ namespace SheetMerge.Revit.Shared
             {
                 ListBoxItem container = SheetsList.ItemContainerGenerator.ContainerFromIndex(i) as ListBoxItem;
                 if (container == null) continue;
-                Rect bounds = container.TransformToAncestor(SheetsList).Transform(new Rect(0, 0, container.ActualWidth, container.ActualHeight));
-                if (position.Y >= bounds.Top && position.Y <= bounds.Bottom)
+                System.Windows.Point topLeft = container.TranslatePoint(new System.Windows.Point(0, 0), SheetsList);
+                if (position.Y >= topLeft.Y && position.Y <= topLeft.Y + container.ActualHeight)
                 {
                     object item = SheetsList.Items[i];
                     return _vm.AllSheets.IndexOf(item as SheetRowViewModel);
@@ -655,7 +654,7 @@ namespace SheetMerge.Revit.Shared
             request.AutoCad = _context.AutoCad;
             request.AutoCadPluginDllPath = pluginDll;
             request.MergeTimeoutMinutes = _context.Settings == null ? 20 : _context.Settings.MergeTimeoutMinutes;
-            if (_context.Settings != null) request.KeepTempAlways = _context.Settings.KeepTempAlways;
+            if (_context.Settings != null) request.KeepTempAlways = _context.Settings.KeepTempFilesAlways;
 
             if (reusePreviousRun && _lastResult != null)
             {

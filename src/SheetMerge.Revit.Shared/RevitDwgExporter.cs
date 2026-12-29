@@ -66,7 +66,7 @@ namespace SheetMerge.Revit.Shared
                     Log.Warn("RevitDwgExporter: setup element lookup failed: " + ex.Message);
                 }
             }
-            names.Sort(StringComparison.OrdinalIgnoreCase);
+            names.Sort(StringComparer.OrdinalIgnoreCase);
             return names;
         }
 

@@ -28,7 +28,7 @@ namespace SheetMerge.Revit.Shared
             DwgVersionCombo.Items.Add(DwgVersionInfo.DisplayName(DwgFileVersion.DWG2013));
             DwgVersionCombo.Items.Add(DwgVersionInfo.DisplayName(DwgFileVersion.DWG2018));
             DwgVersionCombo.SelectedItem = DwgVersionInfo.DisplayName(_original.DefaultDwgVersion);
-            KeepTempCheckBox.IsChecked = _original.KeepTempAlways;
+            KeepTempCheckBox.IsChecked = _original.KeepTempFilesAlways;
             NumberPrefixCheckBox.IsChecked = _original.LayoutsUseSheetNumberPrefix;
             ConsolePathTextBox.Text = _original.AutoCadConsolePath ?? string.Empty;
             LicenceKeyTextBox.Text = _original.LicenceKey ?? string.Empty;
@@ -142,7 +142,7 @@ namespace SheetMerge.Revit.Shared
                 {
                     settings.MergeTimeoutMinutes = 20;
                 }
-                settings.KeepTempAlways = KeepTempCheckBox.IsChecked == true;
+                settings.KeepTempFilesAlways = KeepTempCheckBox.IsChecked == true;
                 settings.LayoutsUseSheetNumberPrefix = NumberPrefixCheckBox.IsChecked == true;
                 settings.AutoCadConsolePath = ConsolePathTextBox.Text.Trim();
                 settings.LicenceKey = LicenceKeyTextBox.Text.Trim();

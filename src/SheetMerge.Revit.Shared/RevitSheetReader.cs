@@ -93,6 +93,26 @@ namespace SheetMerge.Revit.Shared
             return info;
         }
 
+        private static XYZ GetOutlinePoint(Outline outline, bool maximum)
+        {
+            if (outline == null) return null;
+            string[] candidates = maximum
+                ? new string[] { "MaxPoint", "Maximum", "Max" }
+                : new string[] { "MinPoint", "Minimum", "Min" };
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                try
+                {
+                    System.Reflection.PropertyInfo prop = outline.GetType().GetProperty(candidates[i]);
+                    if (prop == null) continue;
+                    XYZ value = prop.GetValue(outline, null) as XYZ;
+                    if (value != null) return value;
+                }
+                catch { }
+            }
+            return null;
+        }
+
         private static void ReadTitleBlockSize(Document doc, ViewSheet sheet, SheetSelectionInfo info)
         {
             Element titleBlock = TryGetTitleBlockElement(doc, sheet);
@@ -177,10 +197,12 @@ namespace SheetMerge.Revit.Shared
                             try
                             {
                                 Outline outline = viewport.GetBoxOutline();
-                                if (outline != null)
+                                XYZ outlineMin = GetOutlinePoint(outline, false);
+                                XYZ outlineMax = GetOutlinePoint(outline, true);
+                                if (outlineMin != null && outlineMax != null)
                                 {
-                                    double dx = Math.Abs(outline.Maximum.X - outline.Minimum.X);
-                                    double dy = Math.Abs(outline.Maximum.Y - outline.Minimum.Y);
+                                    double dx = Math.Abs(outlineMax.X - outlineMin.X);
+                                    double dy = Math.Abs(outlineMax.Y - outlineMin.Y);
                                     area = dx * dy;
                                 }
                             }
