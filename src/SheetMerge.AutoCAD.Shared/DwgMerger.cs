@@ -51,6 +51,8 @@ namespace SheetMerge.AutoCAD.Shared
         public int PaperEntityCount;
         public List<string> ModelEntityTypeNames = new List<string>();
         public List<string> MeasuredTypeNames = new List<string>();
+        public Dictionary<string, string> XrefFilePaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public string SidecarDwgPath;
     }
 
     /// <summary>
@@ -182,18 +184,51 @@ namespace SheetMerge.AutoCAD.Shared
                     catch (Exception ex) { Log.Warn("DwgMerger: host-clone measurement failed for sheet " + entry.SheetNumber + " (non-fatal): " + ex.Message); }
                 }
 
-                if (!inventory.ModelExtents.Has && entry.IncludeModelSpace)
+                if (!inventory.ModelExtents.Has && entry.IncludeModelSpace && inventory.XrefFilePaths != null && inventory.XrefFilePaths.Count > 0)
                 {
-                    try
+                    foreach (KeyValuePair<string, string> xrefEntry in inventory.XrefFilePaths)
                     {
-                        ExtentInfo docMeasured = MeasureViaDocumentOpen(entry.SourceDwgPath, inventory);
-                        if (docMeasured.Has)
+                        if (inventory.ModelExtents.Has) break;
+                        string sidecarPath = xrefEntry.Value;
+                        if (string.IsNullOrEmpty(sidecarPath) || !File.Exists(sidecarPath)) continue;
+                        try
                         {
-                            inventory.ModelExtents = docMeasured;
-                            inventory.ContentSource = inventory.ContentSource + "+docopen";
+                            using (Database sideDb = OpenReadOnly(sidecarPath))
+                            using (Transaction sideTr = StartTx(sideDb))
+                            {
+                                ObjectId sideModelId = ModelSpaceId(sideTr, sideDb);
+                                BlockTableRecord sideModel = sideTr.GetObject(sideModelId, OpenMode.ForRead) as BlockTableRecord;
+                                ExtentInfo sideExtents = new ExtentInfo();
+                                int sideEntities = 0;
+                                if (sideModel != null)
+                                {
+                                    foreach (ObjectId sid in sideModel)
+                                    {
+                                        Entity se = null;
+                                        try { se = sideTr.GetObject(sid, OpenMode.ForRead) as Entity; } catch { }
+                                        if (se == null) continue;
+                                        sideEntities++;
+                                        ExtentInfo m = MeasureEntity(sideTr, se, 0, inventory);
+                                        if (m.Has)
+                                        {
+                                            sideExtents.Add(m.MinX, m.MinY, m.MinZ);
+                                            sideExtents.Add(m.MaxX, m.MaxY, m.MaxZ);
+                                        }
+                                    }
+                                }
+                                Log.Info("DwgMerger: sidecar measure for sheet " + entry.SheetNumber + " block '" + xrefEntry.Key + "': entities=" + sideEntities + " has=" + sideExtents.Has + (sideExtents.Has ? " size=" + sideExtents.Width + "x" + sideExtents.Height : string.Empty));
+                                if (sideExtents.Has)
+                                {
+                                    inventory.ModelExtents = sideExtents;
+                                    inventory.ContentBlockName = "*Model_Space";
+                                    inventory.ContentSource = "xref:" + xrefEntry.Key;
+                                    inventory.SidecarDwgPath = sidecarPath;
+                                }
+                                sideTr.Commit();
+                            }
                         }
+                        catch (Exception ex) { Log.Warn("DwgMerger: sidecar measurement failed for sheet " + entry.SheetNumber + " (non-fatal): " + ex.Message); }
                     }
-                    catch (Exception ex) { Log.Warn("DwgMerger: document-open measurement failed for sheet " + entry.SheetNumber + " (non-fatal): " + ex.Message); }
                 }
 
                 if (!inventory.ModelExtents.Has && entry.IncludeModelSpace)
@@ -473,7 +508,28 @@ namespace SheetMerge.AutoCAD.Shared
                             if (dstModelBefore != null) foreach (ObjectId existingId in dstModelBefore) beforeIds.Add(existingId);
                         }
                         catch { }
-                        IdMapping mapping = CloneEntities(src, srcTr, tr, srcModelId, dstModelId, true);
+                        bool clonedFromSidecar = false;
+                        if (inventory != null && !string.IsNullOrEmpty(inventory.SidecarDwgPath) && File.Exists(inventory.SidecarDwgPath))
+                        {
+                            try
+                            {
+                                using (Database sideDb = OpenReadOnly(inventory.SidecarDwgPath))
+                                using (Transaction sideTr = StartTx(sideDb))
+                                {
+                                    CloneBlockDefinitions(sideDb, sideTr, tr);
+                                    ObjectId sideModelId = ModelSpaceId(sideTr, sideDb);
+                                    IdMapping sideMapping = CloneEntities(sideDb, sideTr, tr, sideModelId, dstModelId, true);
+                                    clonedFromSidecar = true;
+                                    Log.Info("DwgMerger: sheet " + entry.SheetNumber + " model cloned from sidecar '" + inventory.SidecarDwgPath + "'");
+                                    sideTr.Commit();
+                                }
+                            }
+                            catch (Exception ex) { Log.Warn("DwgMerger: sidecar model clone failed for sheet " + entry.SheetNumber + " (falling back to sheet DWG): " + ex.Message); }
+                        }
+                        if (!clonedFromSidecar)
+                        {
+                            IdMapping mapping = CloneEntities(src, srcTr, tr, srcModelId, dstModelId, true);
+                        }
                         modelCount = TransformNewModelEntities(tr, dstModelId, beforeIds, factor, delta, outcome);
                     }
                     outcome.ModelObjects = modelCount;
@@ -1639,6 +1695,8 @@ namespace SheetMerge.AutoCAD.Shared
                 }
                 catch { }
 
+                try { inventory.XrefFilePaths = ResolveXrefPaths(db, tr); } catch { }
+
                 List<LayoutInfo> layouts = GetLayouts(db, tr);
                 for (int i = 0; i < layouts.Count; i++) inventory.LayoutNames.Add(layouts[i].Name);
 
@@ -1999,6 +2057,100 @@ namespace SheetMerge.AutoCAD.Shared
                 }
             }
             catch (Exception ex) { Log.Warn("DwgMerger: block content discovery had trouble (non-fatal): " + ex.Message); }
+        }
+
+        /// <summary>
+        /// Resolves external-reference block names (Revit sheet exports put each
+        /// view in an X1-style xref block) to their DWG file paths via the
+        /// database xref graph. The plan geometry can then be read directly
+        /// from the sidecar DWG instead of opening the sheet as a document
+        /// (which stack-overflows accoreconsole on these files).
+        /// </summary>
+        private static Dictionary<string, string> ResolveXrefPaths(Database db, Transaction tr)
+        {
+            Dictionary<string, string> result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                object graph = GetPropertyValue(db, "XrefGraph");
+                if (graph == null)
+                {
+                    Log.Info("DwgMerger: xref graph unavailable on this database");
+                    return result;
+                }
+                List<object> nodes = new List<object>();
+                IEnumerable enumerable = graph as IEnumerable;
+                if (enumerable != null)
+                {
+                    foreach (object node in enumerable) nodes.Add(node);
+                }
+                else
+                {
+                    try
+                    {
+                        object countObj = GetPropertyValue(graph, "Count");
+                        PropertyInfo itemProp = graph.GetType().GetProperty("Item", BindingFlags.Public | BindingFlags.Instance);
+                        if (itemProp != null && countObj is int)
+                        {
+                            int count = (int)countObj;
+                            for (int i = 0; i < count; i++)
+                            {
+                                object node = itemProp.GetValue(graph, new object[] { i });
+                                if (node != null) nodes.Add(node);
+                            }
+                        }
+                    }
+                    catch { }
+                }
+                if (nodes.Count == 0)
+                {
+                    try
+                    {
+                        List<string> propNames = new List<string>();
+                        foreach (PropertyInfo pi in graph.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
+                        {
+                            if (propNames.Count < 12) propNames.Add(pi.Name);
+                        }
+                        Log.Info("DwgMerger: xref graph probe type=" + graph.GetType().FullName + " props=[" + string.Join(",", propNames.ToArray()) + "]");
+                    }
+                    catch { }
+                    return result;
+                }
+                string hostDir = null;
+                try { hostDir = Path.GetDirectoryName(db.Filename); } catch { }
+                foreach (object node in nodes)
+                {
+                    if (node == null) continue;
+                    object idObj = GetPropertyValue(node, "BlockTableRecordId");
+                    object fileObj = GetPropertyValue(node, "FileName");
+                    string fileName = fileObj as string;
+                    if (!(idObj is ObjectId) || string.IsNullOrEmpty(fileName)) continue;
+                    ObjectId btrId = (ObjectId)idObj;
+                    if (btrId.IsNull) continue;
+                    string bname = null;
+                    try
+                    {
+                        BlockTableRecord btr = tr.GetObject(btrId, OpenMode.ForRead) as BlockTableRecord;
+                        if (btr != null) bname = btr.Name;
+                    }
+                    catch { }
+                    string full = fileName;
+                    try
+                    {
+                        if (!Path.IsPathRooted(full) && !string.IsNullOrEmpty(hostDir)) full = Path.GetFullPath(Path.Combine(hostDir, fileName));
+                    }
+                    catch { }
+                    if (!string.IsNullOrEmpty(bname) && !result.ContainsKey(bname))
+                    {
+                        result[bname] = full;
+                        Log.Info("DwgMerger: xref block '" + bname + "' -> '" + full + "' exists=" + File.Exists(full));
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("DwgMerger: xref path resolution had trouble (non-fatal): " + ex.Message);
+            }
+            return result;
         }
 
         private static bool TryHeaderExtents(Database db, ExtentInfo target)
